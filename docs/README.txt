@@ -3,7 +3,7 @@ BETTERBOT FRAMEWORK — DOCUMENTATION INDEX
 ================================================================================
 
 Version   : 1.0.0
-Author    : Rafli (Fli)
+Author    : Rafli
 License   : © 2026 Rafli. All rights reserved.
 Language  : Python 3.8+
 Platform  : Windows / Linux (TeamTalk 5 SDK required)
@@ -99,3 +99,4 @@ QUICK REFERENCE — MODULE SHORTCUTS (in BaseModule subclasses)
   self.log                           Module-scoped Python logger
 
 ================================================================================
+  
