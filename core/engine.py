@@ -236,6 +236,49 @@ class BotEngine(TeamTalk):
             log.error(f"Failed to reload config: {e}")
             return False
 
+    # ═══════════════════════════════════════════════════════════════════════════
+    # Server Management Helpers
+    # ═══════════════════════════════════════════════════════════════════════════
+
+    # Internal state for async account collection
+    _account_collection: list | None = None
+    _account_event: "__import__('threading').Event | None" = None
+    _account_cmd_id: int = -1
+
+    def fetch_user_accounts(self, timeout: float = 3.0) -> list:
+        """
+        Synchronously (with timeout) fetches the server's registered user
+        accounts. Fires doListUserAccounts() and blocks until the engine
+        signals completion via onCmdSuccess/onCmdProcessing.
+        """
+        import threading
+        self._account_collection = []
+        self._account_event = threading.Event()
+        self._account_cmd_id = self.doListUserAccounts(0, 200)
+        self._account_event.wait(timeout)
+        result = list(self._account_collection)
+        self._account_collection = None
+        self._account_event = None
+        self._account_cmd_id = -1
+        return result
+
+    def onUserAccount(self, useraccount) -> None:
+        """Fired for each account returned by doListUserAccounts."""
+        if self._account_collection is not None:
+            self._account_collection.append({
+                "username":      str(useraccount.szUsername),
+                "user_type":     int(useraccount.uUserType),
+                "note":          str(useraccount.szNote),
+                "init_channel":  str(useraccount.szInitChannel),
+                "last_modified": str(useraccount.szLastModified),
+                "last_login":    str(useraccount.szLastLoginTime),
+            })
+
+    def onCmdSuccess(self, cmd_id: int) -> None:
+        """Signal account collection completion when our command finishes."""
+        if cmd_id == self._account_cmd_id and self._account_event is not None:
+            self._account_event.set()
+
     def run(self) -> None:
         """
         Start all sub-systems, load modules, connect to the server, and run

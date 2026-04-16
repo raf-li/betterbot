@@ -36,7 +36,7 @@ class Module(BaseModule):
         ]
 
     def on_command(self, ctx: Context) -> None:
-        if ctx.command == "webregister":
+        if ctx.trigger in (".webregister", "/webregister"):
             self._cmd_webregister(ctx)
 
     def _cmd_webregister(self, ctx: Context) -> None:
@@ -46,24 +46,24 @@ class Module(BaseModule):
             
         steps = [
             ConversationStep(
-                prompt="Langkah 1/3: Ketik nama tampilan yang ingin kamu gunakan di Web Dashboard:",
+                prompt="Step 1/3: Enter a display name for the Web Dashboard (min. 3 characters):",
                 key="name",
-                validator=lambda v: (len(v) >= 3, "Nama harus memiliki minimal 3 karakter.")
+                validator=lambda v: (len(v) >= 3, "Name must be at least 3 characters long.")
             ),
             ConversationStep(
-                prompt="Langkah 2/3: Masukkan alamat email-mu untuk login:",
+                prompt="Step 2/3: Enter your email address (used to log in to the dashboard):",
                 key="email",
-                validator=lambda v: ("@" in v and "." in v, "Gunakan format email yang valid.")
+                validator=lambda v: ("@" in v and "." in v, "Please enter a valid email address.")
             ),
             ConversationStep(
-                prompt="Langkah 3/3: Ketik kata sandi (password) baru mu. Sandi ini akan dienkripsi dengan bcrypt dan tidak dapat dilihat oleh sistem:",
+                prompt="Step 3/3: Create a password (min. 6 characters). It will be encrypted with bcrypt:",
                 key="password",
-                validator=lambda v: (len(v) >= 6, "Sandi terlalu pendek, minimal 6 karakter.")
+                validator=lambda v: (len(v) >= 6, "Password is too short. Minimum 6 characters.")
             )
         ]
-        
-        ctx.reply_pm("Mari buat kredensial untuk Web Dashboard milikmu.")
-        
+
+        ctx.reply_pm("Let's create your Web Dashboard credentials. Please answer the following questions.")
+
         self.bot.conversations.begin(
             user_id=ctx.user_id,
             steps=steps,
@@ -79,9 +79,8 @@ class Module(BaseModule):
             "role": "admin" if self.is_admin(user_id) else "member"
         }
         
-        # Simpan ke storage sqlite
         self.store(f"account_{email}", account_data)
-        self.send_pm(user_id, f"✅ Registrasi sukses! Silakan kunjungi dasbor web dan masuk menggunakan Email: {email}")
+        self.send_pm(user_id, f"✅ Registration successful! Visit the web dashboard and sign in with email: {email}")
 
     # ===== API FOR WEB ROUTES ======
 

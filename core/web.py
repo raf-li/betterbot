@@ -30,6 +30,41 @@ log = logging.getLogger("core.web")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 
 
+class AccountModel(BaseModel):
+    """Payload for creating or updating a TeamTalk user account."""
+    username:     str
+    password:     str = ""
+    user_type:    int = 1   # 1 = regular, 2 = admin
+    note:         str = ""
+    init_channel: str = ""
+
+
+class BroadcastModel(BaseModel):
+    """Payload for a server-wide broadcast message."""
+    message: str
+
+
+class ChannelMessageModel(BaseModel):
+    """Payload for a message sent to a specific channel."""
+    channel_id: int
+    message:    str
+
+
+class CreateChannelModel(BaseModel):
+    """Payload for creating a new channel."""
+    name:       str
+    parent_id:  int = 1        # default: root channel
+    topic:      str = ""
+    password:   str = ""
+    max_users:  int = 200
+    permanent:  bool = False
+
+
+class MoveUserModel(BaseModel):
+    """Payload for moving a user to a channel."""
+    channel_id: int
+
+
 class WebServer:
     def __init__(self, bot: "BotEngine") -> None:
         self.bot = bot
@@ -97,14 +132,15 @@ class WebServer:
             uptime_seconds = int(time.time() - getattr(self.bot, "start_time", time.time()))
             
             tt_stats = {}
-            if hasattr(self.bot, "getServerProperties"):
-                try:
-                    tt_stats["users"] = len(self.bot.getUsers())
-                    tt_stats["channels"] = len(self.bot.getChannels())
-                    props = self.bot.getServerProperties()
-                    tt_stats["server_name"] = str(getattr(props, "szServerName", "Server")) if props else "Unknown"
-                except Exception:
-                    pass
+            try:
+                users    = self.bot.getServerUsers()
+                channels = self.bot.getServerChannels()
+                props    = self.bot.getServerProperties()
+                tt_stats["users"]       = len(users)
+                tt_stats["channels"]    = len(channels)
+                tt_stats["server_name"] = str(props.szServerName) if props else "Unknown"
+            except Exception as ex:
+                log.debug(f"tt_stats fetch error: {ex}")
 
             update_available = get_update_available()
 
@@ -228,6 +264,176 @@ class WebServer:
                 log.exception(f"Error running web action {action_name} for {folder}: {e}")
                 raise HTTPException(500, detail=str(e))
 
+        # ── Server Management Endpoints ──────────────────────────────────────── #
+
+        @api_router.get("/server/users", dependencies=[Depends(self._get_current_user)])
+        async def get_online_users():
+            """Returns all currently online users on the TeamTalk server."""
+            try:
+                users    = self.bot.getServerUsers()
+                channels = {int(c.nChannelID): str(c.szName) for c in self.bot.getServerChannels()}
+                result   = []
+                for u in users:
+                    cid = int(u.nChannelID)
+                    result.append({
+                        "user_id":      int(u.nUserID),
+                        "username":     str(u.szUsername),
+                        "nickname":     str(u.szNickname),
+                        "channel_id":   cid,
+                        "channel_name": channels.get(cid, f"#{cid}"),
+                        "user_type":    int(u.uUserType),
+                        "ip":           str(u.szIPAddress) if hasattr(u, "szIPAddress") else "",
+                    })
+                return result
+            except Exception as e:
+                raise HTTPException(500, str(e))
+
+        @api_router.post("/server/users/{user_id}/kick", dependencies=[Depends(self._get_current_user)])
+        async def kick_user(user_id: int):
+            """Kicks a user from the server."""
+            try:
+                self.bot.doKickUser(user_id, 0)
+                return {"success": True, "message": f"User {user_id} kicked."}
+            except Exception as e:
+                raise HTTPException(500, str(e))
+
+        @api_router.post("/server/users/{user_id}/ban", dependencies=[Depends(self._get_current_user)])
+        async def ban_user(user_id: int):
+            """Bans a user from the server."""
+            try:
+                self.bot.doBanUser(user_id, 0)
+                return {"success": True, "message": f"User {user_id} banned."}
+            except Exception as e:
+                raise HTTPException(500, str(e))
+
+        @api_router.post("/server/users/{user_id}/move", dependencies=[Depends(self._get_current_user)])
+        async def move_user(user_id: int, body: MoveUserModel):
+            """Moves a user to a specified channel."""
+            try:
+                self.bot.doMoveUser(user_id, body.channel_id)
+                return {"success": True, "message": f"User {user_id} moved to channel {body.channel_id}."}
+            except Exception as e:
+                raise HTTPException(500, str(e))
+
+        @api_router.get("/server/channels", dependencies=[Depends(self._get_current_user)])
+        async def get_channels():
+            """Returns all channels currently on the TeamTalk server."""
+            try:
+                channels = self.bot.getServerChannels()
+                return [
+                    {
+                        "channel_id": int(c.nChannelID),
+                        "parent_id":  int(c.nParentID),
+                        "name":       str(c.szName),
+                        "topic":      str(c.szTopic),
+                        "max_users":  int(c.nMaxUsers),
+                        "protected":  bool(c.bPassword),
+                        "permanent":  bool(c.uChannelType & 0x0001),
+                    }
+                    for c in channels
+                ]
+            except Exception as e:
+                raise HTTPException(500, str(e))
+
+        @api_router.post("/server/channels", dependencies=[Depends(self._get_current_user)])
+        async def create_channel(body: CreateChannelModel):
+            """Creates a new channel on the TeamTalk server."""
+            try:
+                from TeamTalkPy.TeamTalk5 import Channel, ChannelType
+                ch = Channel()
+                ch.nParentID    = body.parent_id
+                ch.szName       = body.name
+                ch.szTopic      = body.topic
+                ch.szPassword   = body.password
+                ch.bPassword    = bool(body.password)
+                ch.nMaxUsers    = body.max_users
+                ch.uChannelType = (ChannelType.CHANNEL_PERMANENT if body.permanent
+                                   else ChannelType.CHANNEL_DEFAULT)
+                self.bot.doMakeChannel(ch)
+                return {"success": True, "message": f"Channel '{body.name}' created."}
+            except Exception as e:
+                raise HTTPException(500, str(e))
+
+        @api_router.delete("/server/channels/{channel_id}", dependencies=[Depends(self._get_current_user)])
+        async def delete_channel(channel_id: int):
+            """Removes a channel from the TeamTalk server."""
+            try:
+                self.bot.doRemoveChannel(channel_id)
+                return {"success": True, "message": f"Channel {channel_id} deleted."}
+            except Exception as e:
+                raise HTTPException(500, str(e))
+
+        @api_router.post("/server/message/broadcast", dependencies=[Depends(self._get_current_user)])
+        async def broadcast_message(body: BroadcastModel):
+            """Sends a broadcast message to all users on the server."""
+            try:
+                from TeamTalkPy.TeamTalk5 import TextMessage, TextMsgType
+                msg = TextMessage()
+                msg.nMsgType  = TextMsgType.MSGTYPE_BROADCAST
+                msg.szMessage = body.message
+                self.bot.doTextMessage(msg)
+                return {"success": True, "message": "Broadcast sent."}
+            except Exception as e:
+                raise HTTPException(500, str(e))
+
+        @api_router.post("/server/message/channel", dependencies=[Depends(self._get_current_user)])
+        async def channel_message(body: ChannelMessageModel):
+            """Sends a message to a specific channel (or all channels if channel_id=0)."""
+            try:
+                from TeamTalkPy.TeamTalk5 import TextMessage, TextMsgType
+                targets = []
+                if body.channel_id == 0:
+                    # Send to every channel
+                    targets = [int(c.nChannelID) for c in self.bot.getServerChannels()]
+                else:
+                    targets = [body.channel_id]
+
+                for cid in targets:
+                    msg = TextMessage()
+                    msg.nMsgType   = TextMsgType.MSGTYPE_CHANNEL
+                    msg.nChannelID = cid
+                    msg.szMessage  = body.message
+                    self.bot.doTextMessage(msg)
+
+                label = "all channels" if body.channel_id == 0 else f"channel {body.channel_id}"
+                return {"success": True, "message": f"Message sent to {label}."}
+            except Exception as e:
+                raise HTTPException(500, str(e))
+
+        @api_router.get("/server/accounts", dependencies=[Depends(self._get_current_user)])
+        async def get_user_accounts():
+            """Fetches all registered user accounts from the TeamTalk server."""
+            try:
+                accounts = self.bot.fetch_user_accounts(timeout=4.0)
+                return accounts
+            except Exception as e:
+                raise HTTPException(500, str(e))
+
+        @api_router.post("/server/accounts", dependencies=[Depends(self._get_current_user)])
+        async def create_or_update_account(body: AccountModel):
+            """Creates or updates a user account on the TT server."""
+            try:
+                from TeamTalkPy.TeamTalk5 import UserAccount
+                acc = UserAccount()
+                acc.szUsername   = body.username
+                acc.szPassword   = body.password
+                acc.uUserType    = body.user_type
+                acc.szNote       = body.note
+                acc.szInitChannel = body.init_channel
+                self.bot.doNewUserAccount(acc)
+                return {"success": True, "message": f"Account '{body.username}' saved."}
+            except Exception as e:
+                raise HTTPException(500, str(e))
+
+        @api_router.delete("/server/accounts/{username}", dependencies=[Depends(self._get_current_user)])
+        async def delete_account(username: str):
+            """Deletes a registered user account from the TT server."""
+            try:
+                self.bot.doDeleteUserAccount(username)
+                return {"success": True, "message": f"Account '{username}' deleted."}
+            except Exception as e:
+                raise HTTPException(500, str(e))
+
         # ── Module Store Endpoints ─────────────────────────────────────────── #
 
         @api_router.get("/store/registry", dependencies=[Depends(self._get_current_user)])
@@ -244,11 +450,17 @@ class WebServer:
                     entry["active"] = folder in installed
                     local_manifest = manifests.get(folder)
                     entry["local_version"] = local_manifest["version"] if local_manifest else None
-                    entry["update_available"] = (
-                        entry["installed"] and
-                        entry["local_version"] is not None and
-                        entry["version"] != entry["local_version"]
-                    )
+
+                    # Only flag update if store version is strictly NEWER than local
+                    if entry["installed"] and entry["local_version"]:
+                        try:
+                            store_ver = tuple(map(int, entry["version"].split(".")))
+                            local_ver = tuple(map(int, entry["local_version"].split(".")))
+                            entry["update_available"] = store_ver > local_ver
+                        except ValueError:
+                            entry["update_available"] = False
+                    else:
+                        entry["update_available"] = False
                 return registry
             except RuntimeError as e:
                 raise HTTPException(503, str(e))
