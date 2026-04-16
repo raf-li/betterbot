@@ -1,0 +1,273 @@
+================================================================================
+BETTERBOT FRAMEWORK
+02 — CONFIGURATION REFERENCE
+================================================================================
+
+This document describes every field in config.json, including their types,
+defaults, valid values, and examples.
+
+--------------------------------------------------------------------------------
+
+OVERVIEW
+========
+
+  config.json is the single configuration file for a BetterBot instance.
+  It is read once at startup and can be reloaded at runtime using the
+  built-in .config reload command without restarting the bot.
+
+  The file must be valid JSON. Comments are not supported in standard JSON,
+  but fields prefixed with "_comment" are silently ignored by the loader.
+
+  Fields that support hot-reload are marked with [HOT-RELOAD].
+  Fields that require a full restart are marked with [RESTART].
+
+
+COMPLETE CONFIGURATION TEMPLATE
+=================================
+
+  {
+      "server": {
+          "host":      "your.teamtalk.server",
+          "tcp_port":  10333,
+          "udp_port":  10333,
+          "encrypted": false
+      },
+
+      "auth": {
+          "nickname":    "BetterBot",
+          "username":    "bot_account",
+          "password":    "secret",
+          "client_name": "BetterBot/1.0"
+      },
+
+      "channel": {
+          "id":       1,
+          "password": ""
+      },
+
+      "acl": {
+          "admin_usernames": ["admin_user_1", "admin_user_2"]
+      },
+
+      "bot": {
+          "command_prefix":  [".", "/"],
+          "response_mode":   "auto",
+          "modules_dir":     "modules",
+          "rate_limit_ms":   300,
+          "max_queue_size":  50
+      },
+
+      "storage": {
+          "db_path": "data/betterbot.db"
+      }
+  }
+
+
+FIELD REFERENCE
+================
+
+  ── server ──────────────────────────────────────────────────────────────────
+
+  server.host          [RESTART]
+    Type    : string
+    Default : "localhost"
+    The hostname or IP address of the TeamTalk 5 server to connect to.
+
+    Example : "server.example.com"
+    Example : "192.168.1.100"
+
+  server.tcp_port      [RESTART]
+    Type    : integer (1–65535)
+    Default : 10333
+    TeamTalk TCP port. Must match the server's configured TCP port.
+
+  server.udp_port      [RESTART]
+    Type    : integer (1–65535)
+    Default : 10333
+    TeamTalk UDP port. Must match the server's configured UDP port.
+    In most TeamTalk deployments, TCP and UDP ports are identical.
+
+  server.encrypted     [RESTART]
+    Type    : boolean (true / false)
+    Default : false
+    Set to true if the server uses TLS encryption.
+    Requires the server to have encryption configured and a valid certificate.
+
+  ── auth ────────────────────────────────────────────────────────────────────
+
+  auth.nickname        [RESTART]
+    Type    : string
+    Default : "BetterBot"
+    The display name shown to other users on the server.
+    Does not need to match the account username.
+
+  auth.username        [RESTART]
+    Type    : string
+    Default : "" (empty — will fail login)
+    The server account username for the bot. Must be pre-created on the server.
+
+    IMPORTANT: This field is the account login name, NOT the display nickname.
+
+  auth.password        [RESTART]
+    Type    : string
+    Default : "" (empty — may fail if server requires a password)
+    The server account password for the bot.
+
+    SECURITY NOTE: Store this file with restricted filesystem permissions.
+    Do not commit config.json to a public repository.
+
+  auth.client_name     [RESTART]
+    Type    : string
+    Default : "BetterBot/1.0"
+    Client identifier string sent to the server during login.
+    Visible in server logs and admin tools. Use a descriptive string.
+
+  ── channel ─────────────────────────────────────────────────────────────────
+
+  channel.id           [RESTART]
+    Type    : integer
+    Default : 1 (the root channel)
+    The numeric ID of the channel the bot should join after login.
+
+    To find a channel's ID:
+      - In the TeamTalk client: right-click channel → Channel Information
+      - The numeric ID is displayed in the dialog.
+
+  channel.password     [RESTART]
+    Type    : string
+    Default : "" (empty — required only for password-protected channels)
+    The password for the target channel.
+
+  ── acl ─────────────────────────────────────────────────────────────────────
+
+  acl.admin_usernames  [HOT-RELOAD]
+    Type    : array of strings
+    Default : [] (empty — no whitelisted admins)
+    A list of server account usernames that are granted admin access
+    to built-in bot commands (.reload, .modules, .shutdown, .config reload).
+
+    Comparison is case-insensitive.
+
+    IMPORTANT: TeamTalk User IDs are session-ephemeral (they change on every
+    login). Admin checks always use the permanent account username.
+
+    In addition to this whitelist, any user whose uUserType equals
+    USERTYPE_ADMIN (value 2) is automatically granted admin access,
+    regardless of whether their username appears in this list.
+
+    Example : ["rafli", "fli", "serveradmin"]
+
+  ── bot ─────────────────────────────────────────────────────────────────────
+
+  bot.command_prefix   [HOT-RELOAD]
+    Type    : string OR array of strings
+    Default : [".", "/"]
+    Prefix character(s) that indicate a message is a bot command.
+    Both "." (period) and "/" (slash) are enabled by default.
+
+    Example — single prefix only:
+        "command_prefix": "."
+
+    Example — multiple prefixes:
+        "command_prefix": [".", "/", "!"]
+
+  bot.response_mode    [HOT-RELOAD]
+    Type    : string — one of "auto", "pm", "channel"
+    Default : "auto"
+
+    Controls where the bot sends its replies:
+
+      "auto"    — The bot mirrors the context of the incoming message.
+                  If a user sends a PM, the bot replies with a PM.
+                  If a user sends a channel message, the bot replies in
+                  that channel.
+
+      "pm"      — All bot responses are sent as private messages,
+                  regardless of how the command was issued.
+
+      "channel" — All bot responses are posted to the bot's current
+                  channel, regardless of how the command was issued.
+                  Falls back to "pm" if the bot is not in a channel.
+
+  bot.modules_dir      [RESTART]
+    Type    : string (path)
+    Default : "modules"
+    The directory that the ModuleLoader scans for modules.
+    Relative paths are resolved from the project root.
+
+    Example : "my_modules"
+    Example : "C:/Users/rafli/betterbot/modules"
+
+  bot.rate_limit_ms    [RESTART]
+    Type    : integer (milliseconds)
+    Default : 300
+    Minimum delay between consecutive outgoing messages.
+    All send_pm() and send_channel_msg() calls are routed through
+    the RateLimiter queue, which enforces this delay.
+
+    Recommended range: 200–500ms.
+    WARNING: Values below 100ms risk triggering flood protection on
+    most TeamTalk servers, potentially resulting in the bot being kicked.
+
+  bot.max_queue_size   [RESTART]
+    Type    : integer
+    Default : 50
+    Maximum number of outgoing messages that can be queued before
+    new messages are dropped. When the queue is full, a warning is
+    logged and the message is silently discarded.
+
+    Increase this value if a module generates high message volumes in bursts.
+
+  ── storage ─────────────────────────────────────────────────────────────────
+
+  storage.db_path      [RESTART]
+    Type    : string (file path)
+    Default : "data/betterbot.db"
+    Path to the SQLite database file used by the Storage sub-system.
+    The parent directory is created automatically if it does not exist.
+
+    Relative paths are resolved from the project root.
+    Use an absolute path to store the database outside the project.
+
+    Example : "data/betterbot.db"
+    Example : "C:/Users/rafli/botdata/betterbot.db"
+
+
+MULTIPLE INSTANCES
+==================
+
+  To run multiple bot instances (e.g., connecting to different servers),
+  create a separate config file for each instance:
+
+      config_server_a.json
+      config_server_b.json
+
+  Start each instance with its own config file:
+
+      python main.py config_server_a.json
+      python main.py config_server_b.json
+
+  NOTE: Each instance has its own database. Set different storage.db_path
+  values to avoid database conflicts.
+
+
+SECURITY BEST PRACTICES
+========================
+
+  1. Never commit config.json to a public repository.
+     Add it to .gitignore and commit only a config.example.json template.
+
+  2. On Linux/Mac, restrict file permissions:
+         chmod 600 config.json
+
+  3. Do not share the bot account password outside of config.json.
+
+  4. Keep the admin_usernames list minimal — only trust accounts you control.
+
+
+SEE ALSO
+========
+  08_acl_and_security.txt  Admin access control details
+  05_storage_system.txt    Storage sub-system reference
+
+================================================================================

@@ -1,0 +1,42 @@
+# User config (contains passwords)
+config.json
+
+# Runtime data
+data/betterbot.db
+data/*.db
+data/module_store/
+logs/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Updater flag
+.update_pending
+
+# TeamTalk SDK binaries
+TeamTalk_DLL/
+libTeamTalk5.so
+TeamTalkPy/*.pyd
+TeamTalkPy/*.so
+TeamTalkPy/__pycache__/
+
+# Exclude all modules except bundled ones
+modules/*
+!modules/example_module/
+!modules/example_module/**
+modules/example_module/**/__pycache__/
+!modules/web_auth/
+!modules/web_auth/**
+modules/web_auth/**/__pycache__/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Scratch files
+data.txt
+grabber.py

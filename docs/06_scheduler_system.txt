@@ -1,0 +1,252 @@
+================================================================================
+BETTERBOT FRAMEWORK
+06 — SCHEDULER SYSTEM
+================================================================================
+
+The Scheduler sub-system allows modules to register recurring tasks that
+execute at fixed intervals, without blocking the main event loop. It functions
+as a lightweight, in-process cron daemon.
+
+--------------------------------------------------------------------------------
+
+1. OVERVIEW
+============
+
+  The Scheduler runs a background "ticker" thread that wakes once per second,
+  checks which registered jobs are due, and fires each due job in its own
+  individual daemon thread. This means:
+
+    - Slow jobs do not block other jobs.
+    - Jobs do not block the TeamTalk event loop.
+    - An exception in one job is logged and silenced — others continue.
+
+  The Scheduler is started automatically when the bot starts and stopped
+  cleanly during shutdown. Modules should not start or stop it manually.
+
+  Job names are automatically namespaced by the module's display name when
+  using BaseModule shortcuts (see section 2), preventing naming collisions
+  between modules.
+
+
+2. BASEMODULE SHORTCUTS
+========================
+
+  self.schedule(name, func, interval, run_immediately=False)
+  ----------------------------------------------------------
+    Register a recurring task.
+
+    Parameters:
+      name            (str)      : Short task name. Automatically prefixed with
+                                   the module's display name internally.
+      func            (callable) : Zero-argument callable to execute.
+      interval        (float)    : Execution interval in seconds.
+      run_immediately (bool)     : If True, execute once immediately upon
+                                   registration (before waiting one interval).
+                                   Default: False.
+
+    Returns: None
+
+    Example:
+        self.schedule("hourly_ping", self._ping, interval=3600)
+        self.schedule("greeting",   self._greet, interval=300, run_immediately=True)
+
+  self.cancel(name)
+  ------------------
+    Remove a specific scheduled task by its short name.
+
+    Parameters:
+      name (str) : The same short name used in self.schedule().
+
+    Returns: bool — True if removed, False if not found.
+
+    Example:
+        removed = self.cancel("hourly_ping")
+
+  self.cancel_all()
+  ------------------
+    Remove ALL tasks registered by this module. Always call this in cleanup().
+
+    Returns: int — number of tasks removed.
+
+    Example:
+        def cleanup(self):
+            self.cancel_all()
+            self.unsubscribe_all()
+
+  self.scheduler  (direct access)
+  --------------------------------
+    Access the underlying Scheduler instance for advanced operations.
+
+
+3. PASSING ARGUMENTS TO TASKS
+==============================
+
+  Scheduled tasks must be zero-argument callables. To pass arguments, use
+  functools.partial or a lambda wrapper.
+
+  Using functools.partial:
+
+      import functools
+
+      def _announce(self, channel_id: int, message: str) -> None:
+          self.bot.send_channel_msg(channel_id, message)
+
+      def on_cmd_myself_logged_in(self, user_id, account) -> None:
+          ch_id = int(self.bot._config["channel"]["id"])
+          self.schedule(
+              "morning_msg",
+              functools.partial(self._announce, ch_id, "☀️  Good morning!"),
+              interval = 86400,
+          )
+
+  Using a lambda:
+
+      self.schedule(
+          "status_check",
+          lambda: self._check_status(verbose=False),
+          interval=60,
+      )
+
+  Using a bound wrapper method (cleanest for complex cases):
+
+      def _status_check_wrapper(self) -> None:
+          self._check_status(verbose=False)
+
+      self.schedule("status_check", self._status_check_wrapper, interval=60)
+
+
+4. COMMON PATTERNS
+===================
+
+  Pattern 1: Hourly announcement
+  --------------------------------
+      def on_cmd_myself_logged_in(self, user_id, account) -> None:
+          self.schedule("hourly_tip", self._send_tip, interval=3600)
+
+      def _send_tip(self) -> None:
+          ch_id = self.bot.getMyChannelID()
+          tips  = self.retrieve("tips", default=["Stay hydrated!", "Take breaks!"])
+          tip   = tips[self.retrieve("tip_index", 0) % len(tips)]
+          self.bot.send_channel_msg(ch_id, f"💡 Tip: {tip}")
+          self.store("tip_index", self.retrieve("tip_index", 0) + 1)
+
+  Pattern 2: Idle timeout — disconnect users after inactivity
+  -------------------------------------------------------------
+      def __init__(self, bot, manifest):
+          super().__init__(bot, manifest)
+          self._last_active: dict = {}   # {user_id: epoch}
+
+      def on_text_message(self, textmessage) -> None:
+          self._last_active[int(textmessage.nFromUserID)] = time.time()
+
+      def on_cmd_myself_logged_in(self, user_id, account) -> None:
+          self.schedule("idle_check", self._check_idle, interval=60)
+
+      def _check_idle(self) -> None:
+          now     = time.time()
+          timeout = 600   # 10 minutes
+          for uid, last in list(self._last_active.items()):
+              if now - last > timeout:
+                  self.bot.send_pm(uid, "You have been idle for 10 minutes.")
+                  del self._last_active[uid]
+
+  Pattern 3: Daily database cleanup
+  -----------------------------------
+      def on_cmd_myself_logged_in(self, user_id, account) -> None:
+          self.schedule(
+              "daily_cleanup",
+              self._cleanup,
+              interval = 86400,  # 24 hours
+              run_immediately = True,
+          )
+
+      def _cleanup(self) -> None:
+          from datetime import datetime, timedelta
+          cutoff = datetime.now() - timedelta(days=30)
+          keys   = self.storage.list_keys(self.name)
+          removed = 0
+          for key in keys:
+              if key.startswith("session."):
+                  # Parse stored timestamp and remove old sessions
+                  data = self.retrieve(key)
+                  if data and data.get("created_at", "") < cutoff.isoformat():
+                      self.delete_stored(key)
+                      removed += 1
+          self.log.info(f"Cleanup: removed {removed} expired session(s).")
+
+  Pattern 4: Heartbeat / connectivity check
+  -------------------------------------------
+      def on_cmd_myself_logged_in(self, user_id, account) -> None:
+          self.schedule("heartbeat", self._heartbeat, interval=300)
+
+      def _heartbeat(self) -> None:
+          state = self.bot.state.value
+          self.log.debug(f"Heartbeat: bot state = {state}")
+          if state != "in_channel":
+              self.log.warning("Heartbeat: bot is not in channel!")
+
+  Pattern 5: Dynamic interval — change schedule at run time
+  ----------------------------------------------------------
+      def _on_server_quiet(self) -> None:
+          # Increase announcement interval during quiet hours
+          self.cancel("announcement")
+          self.schedule("announcement", self._announce, interval=7200)
+
+      def _on_server_busy(self) -> None:
+          # Reduce interval during peak hours
+          self.cancel("announcement")
+          self.schedule("announcement", self._announce, interval=1800)
+
+
+5. DIRECT API (core/scheduler.py)
+===================================
+
+  The Scheduler class exposes the following methods:
+
+  scheduler.add_job(name, func, interval_seconds, run_immediately=False)
+    Register a job. Full name (no automatic namespacing here).
+
+  scheduler.remove_job(name)
+    Remove a job by its full name. Returns bool.
+
+  scheduler.remove_all_jobs_for(prefix)
+    Remove all jobs whose name starts with prefix. Returns count.
+
+  scheduler.list_jobs()
+    Returns dict {job_name: next_run_epoch}. For diagnostics.
+
+  scheduler.start() / scheduler.stop()
+    Managed automatically by BotEngine. Do not call manually.
+
+
+6. TIMING ACCURACY
+===================
+
+  The scheduler has a 1-second tick resolution. This means:
+
+    - An interval=60 job fires every 60 ± 1 seconds.
+    - An interval=1 job fires approximately once per second.
+    - There is no sub-second scheduling.
+
+  For high-precision timing requirements, use threading.Timer directly.
+  The scheduler is appropriate for coarse-grained recurring tasks.
+
+
+7. CLEANUP REQUIREMENT
+=======================
+
+  All scheduled tasks are removed when the Scheduler itself stops (during
+  BotEngine.stop()). However, during hot-reload, only that specific module
+  is unloaded and reloaded. If you fail to call self.cancel_all() in cleanup(),
+  the previous version's tasks will continue running in the background
+  alongside the new version's tasks — a "ghost job" scenario.
+
+  ALWAYS call self.cancel_all() in your cleanup() method.
+
+
+SEE ALSO
+========
+  03_creating_modules.txt  Module development and cleanup patterns
+  07_eventbus_system.txt   Event-driven alternatives to polling
+
+================================================================================

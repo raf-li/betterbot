@@ -1,0 +1,207 @@
+================================================================================
+BETTERBOT FRAMEWORK
+00 — OVERVIEW
+================================================================================
+
+  "Core Stupid, Module Smart."
+  — The founding philosophy of BetterBot.
+
+--------------------------------------------------------------------------------
+
+1. WHAT IS BETTERBOT?
+=====================
+
+BetterBot is a modular, extensible bot framework for TeamTalk 5, written in
+Python. Rather than being a monolithic application where all features are
+hard-coded into a single file, BetterBot is built around a strict separation
+of concerns:
+
+  The CORE is responsible for exactly three things:
+    1. Maintaining a reliable connection to a TeamTalk server.
+    2. Dispatching SDK events to all active modules.
+    3. Managing the module lifecycle (load, reload, unload).
+
+  MODULES are responsible for everything else:
+    - Responding to commands
+    - Maintaining user state
+    - Scheduling announcements
+    - Playing audio
+    - Managing permissions
+    - Everything you can imagine
+
+This design means the core can remain small, stable, and well-tested, while
+modules are developed, added, updated, and removed independently — even while
+the bot is running.
+
+
+2. CORE PHILOSOPHY
+==================
+
+  "Core Stupid, Module Smart"
+  ---------------------------
+  The bot core deliberately knows nothing about features. It does not know what
+  commands exist, what responses to send, or what constitutes "correct" module
+  behaviour. It simply acts as an event router and lifecycle manager.
+
+  This has three key consequences:
+
+    1. STABILITY:  A bug in a module cannot crash the bot core. Each module
+                   call is sandboxed inside a try-except block.
+
+    2. ISOLATION:  Modules are self-contained. Removing a module removes its
+                   feature completely. No leftover state, no broken references.
+
+    3. VELOCITY:   New features can be developed, tested, and deployed without
+                   touching any existing code. Drop a folder into modules/ and
+                   the Watchdog picks it up automatically.
+
+
+3. ARCHITECTURE
+===============
+
+  ┌─────────────────────────────────────────────────────────┐
+  │                       main.py                           │
+  │          (bootstrapper — config, logging, signals)      │
+  └─────────────────────────┬───────────────────────────────┘
+                            │
+  ┌─────────────────────────▼───────────────────────────────┐
+  │                    BotEngine                            │
+  │  ┌─────────────┐ ┌──────────┐ ┌──────────┐             │
+  │  │ ModuleLoader│ │ Storage  │ │Scheduler │             │
+  │  │  (Watchdog) │ │ (SQLite) │ │ (cron)   │             │
+  │  └─────────────┘ └──────────┘ └──────────┘             │
+  │  ┌─────────────┐ ┌──────────┐                          │
+  │  │ RateLimiter │ │ EventBus │                          │
+  │  │  (queue)    │ │ (pub/sub)│                          │
+  │  └─────────────┘ └──────────┘                          │
+  └──────────┬──────────────────────────────────────────────┘
+             │  dispatches events
+             ▼
+  ┌──────────────────────────────────────────────────────────┐
+  │                    modules/                              │
+  │  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐  │
+  │  │ example_mod  │  │ music_player │  │   greeter    │  │
+  │  │ __init__.py  │  │ __init__.py  │  │ __init__.py  │  │
+  │  │ module.ini   │  │ module.ini   │  │ module.ini   │  │
+  │  └──────────────┘  └──────────────┘  └──────────────┘  │
+  └──────────────────────────────────────────────────────────┘
+
+
+4. CORE SUB-SYSTEMS
+====================
+
+  BotEngine integrates five independent sub-systems that modules can access:
+
+  ┌──────────────────┬───────────────────────────────────────────────────────┐
+  │ Sub-System       │ Purpose                                               │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ ModuleLoader     │ Discovers, loads, unloads, and hot-reloads modules.   │
+  │                  │ Powered by Watchdog (filesystem monitor).             │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ RateLimiter      │ Queues outgoing messages with a configurable delay    │
+  │                  │ to prevent the bot from being kicked for flooding.    │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ Storage          │ Namespaced, thread-safe SQLite key-value store.       │
+  │                  │ Data persists across bot restarts.                    │
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ Scheduler        │ Cron-like recurring task runner. Modules register     │
+  │                  │ jobs; the Scheduler fires them on a background thread.│
+  ├──────────────────┼───────────────────────────────────────────────────────┤
+  │ EventBus         │ Pub/sub inter-module event system. Module A emits an  │
+  │                  │ event; Module B receives it — without any coupling.   │
+  └──────────────────┴───────────────────────────────────────────────────────┘
+
+
+5. CONNECTION LIFECYCLE (STATE MACHINE)
+========================================
+
+  BotState tracks the bot's current lifecycle stage, preventing invalid
+  operations (e.g., sending messages before login completes).
+
+  States and transitions:
+
+    IDLE
+      │  connect_and_login() called
+      ▼
+    CONNECTING
+      │  onConnectSuccess()
+      ▼
+    CONNECTED  ──── onConnectFailed() ────► RECONNECTING ──► CONNECTING
+      │  doLogin() called                                     (backoff)
+      ▼
+    LOGGING_IN
+      │  onCmdMyselfLoggedIn()
+      ▼
+    LOGGED_IN
+      │  doJoinChannelByID() called
+      ▼
+    IN_CHANNEL  ◄── Bot is fully operational here
+      │  onConnectionLost()
+      ▼
+    RECONNECTING
+      │  Timer fires (exponential backoff: 5s → 10s → 20s → ... → 120s)
+      ▼
+    CONNECTING  (cycle repeats until success)
+
+    STOPPING  (any state → stop() called)
+
+
+6. EVENT DISPATCH FLOW
+=======================
+
+  When a TeamTalk SDK event fires:
+
+    1. BotEngine.on<EventName>() is called by the SDK.
+    2. BotEngine calls _dispatch(hook_name, *args).
+    3. For each loaded module:
+         a. getattr(module, hook_name) is called.
+         b. If the hook raises an exception:
+              - The exception is logged with full traceback.
+              - The loop continues to the next module.
+              - The bot does NOT crash.
+    4. If the event is a text message starting with a command prefix:
+         a. _route_command() is called.
+         b. Built-in commands are checked first.
+         c. The module command map is consulted.
+         d. The matching module's on_command() is called.
+
+  This isolation guarantee is fundamental to BetterBot's stability model.
+
+
+7. PROJECT STRUCTURE
+====================
+
+  betterBot/
+  │
+  ├── main.py                    Entry point. Run this to start the bot.
+  ├── config.json                Server, auth, ACL, and feature settings.
+  │
+  ├── core/                      Framework core (do not modify unless extending).
+  │   ├── __init__.py
+  │   ├── engine.py              BotEngine: connection, dispatch, routing.
+  │   ├── base.py                BaseModule abstract class.
+  │   ├── loader.py              Dynamic module loader + Watchdog.
+  │   ├── logger.py              Centralised logging system.
+  │   ├── ratelimiter.py         Anti-flood message queue.
+  │   ├── storage.py             SQLite persistence layer.
+  │   ├── scheduler.py           Recurring task scheduler.
+  │   └── eventbus.py            Inter-module pub/sub bus.
+  │
+  ├── modules/                   Drop your modules here.
+  │   └── example_module/        Reference implementation.
+  │       ├── __init__.py        Module class (extends BaseModule).
+  │       ├── module.ini         Metadata, version, command triggers.
+  │       └── utils.py           Optional helper utilities.
+  │
+  ├── data/                      Auto-created. Contains betterbot.db.
+  ├── logs/                      Auto-created. One log file per run.
+  ├── docs/                      This documentation.
+  └── TeamTalkPy/                TeamTalk 5 Python SDK wrapper.
+
+
+SEE ALSO
+========
+  01_getting_started.txt   Installation and first run
+  03_creating_modules.txt  How to build your first module
+
+================================================================================

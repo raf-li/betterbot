@@ -1,0 +1,52 @@
+================================================================================
+BETTERBOT FRAMEWORK
+15 — CONVERSATIONS (WIZARDS)
+================================================================================
+
+The ConversationManager allows modules to create multi-step interactive 
+"Wizards" or "Flows".
+
+--------------------------------------------------------------------------------
+1. DEFINING STEPS
+--------------------------------------------------------------------------------
+
+A conversation consists of multiple `ConversationStep` objects.
+Each step has:
+- prompt    : The question to ask the user.
+- key       : The key name in the result dictionary.
+- validator : (Optional) A lambda function to validate input.
+- timeout   : (Optional) Seconds before auto-cancelling.
+
+--------------------------------------------------------------------------------
+2. STARTING A FLOW
+--------------------------------------------------------------------------------
+
+    from core.conversations import ConversationStep
+
+    steps = [
+        ConversationStep(prompt="What is your name?", key="name"),
+        ConversationStep(prompt="What is your level?", key="level")
+    ]
+    self.bot.conversations.begin(ctx.user_id, steps, self.on_done)
+
+--------------------------------------------------------------------------------
+3. COMPLETION
+--------------------------------------------------------------------------------
+
+When complete, the `on_complete` callback is called with the results dictionary:
+    
+    def on_done(self, user_id, data):
+        # data = {"name": "Rafli", "level": "Beginner"}
+        self.bot.send_pm(user_id, f"Profile created for {data['name']}!")
+
+--------------------------------------------------------------------------------
+4. CANCELLATION
+--------------------------------------------------------------------------------
+
+Users can type `.cancel` at any time to exit the flow.
+--------------------------------------------------------------------------------
+5. VALIDATION EXAMPLES
+--------------------------------------------------------------------------------
+
+    validator = lambda text: (text.isdigit(), "Please enter a number!")
+    # returns (True/False, "Error Message")

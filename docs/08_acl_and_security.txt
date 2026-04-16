@@ -1,0 +1,226 @@
+================================================================================
+BETTERBOT FRAMEWORK
+08 — ACCESS CONTROL & SECURITY
+================================================================================
+
+This document covers the Access Control List (ACL) system, the admin privilege
+model, built-in command protection, and security best practices.
+
+--------------------------------------------------------------------------------
+
+1. THE ADMIN PRIVILEGE MODEL
+=============================
+
+  BetterBot uses a two-tier privilege model:
+
+  ┌──────────────────┬────────────────────────────────────────────────────────┐
+  │ Tier             │ How granted                                            │
+  ├──────────────────┼────────────────────────────────────────────────────────┤
+  │ Regular user     │ Any user on the server (default)                      │
+  │ Bot admin        │ Username in acl.admin_usernames  OR                   │
+  │                  │ User account type == USERTYPE_ADMIN (server admin)    │
+  └──────────────────┴────────────────────────────────────────────────────────┘
+
+  A user is considered a bot admin if EITHER of the following is true:
+
+    1. Their account username is listed in config.json under
+       acl.admin_usernames (case-insensitive comparison).
+
+    2. Their TeamTalk user type is USERTYPE_ADMIN (numeric value 2).
+       This applies to users designated as server administrators in the
+       TeamTalk server's user management settings.
+
+  WHY NOT USER IDs?
+    TeamTalk session User IDs are assigned fresh on every login. The same
+    person logs in twice → two different User IDs. Using User IDs for access
+    control would require updating config.json after every login, making it
+    impractical for production use.
+
+    Account usernames are permanent and are the correct identifier for
+    persistent access control decisions.
+
+
+2. CONFIGURATION
+=================
+
+  config.json:
+
+      "acl": {
+          "admin_usernames": ["rafli", "fli", "coreadmin"]
+      }
+
+  Rules:
+    - Values are case-insensitive. "Rafli" and "rafli" are identical.
+    - Whitespace around names is stripped automatically.
+    - An empty list [] means only server-type admins have admin access.
+    - Hot-reload supported: run .config reload to apply changes immediately.
+
+
+3. CHECKING ADMIN PRIVILEGES IN MODULES
+=========================================
+
+  Any module can check whether a user has admin privileges using:
+
+      self.is_admin(user_id)
+
+  This method resolves the session user_id to the permanent account username,
+  then checks both the whitelist and the user type.
+
+  USAGE PATTERN:
+
+      def on_command(self, textmessage: TextMessage) -> None:
+          sender_id = int(textmessage.nFromUserID)
+          trigger   = str(textmessage.szMessage).split()[0].lower().lstrip("./")
+
+          if trigger == "ban":
+              if not self.is_admin(sender_id):
+                  self.reply(textmessage, "🔒 Access denied: admins only.")
+                  return
+              # proceed with admin action
+              self._ban_user(textmessage)
+
+  IMPORTANT: Always check admin status from the message's nFromUserID.
+  Do NOT use szFromUsername for the check — it can be spoofed in custom
+  clients. The is_admin() method internally resolves the ID via the SDK's
+  getUser() call, which is authoritative.
+
+
+4. BUILT-IN COMMAND PROTECTION
+=================================
+
+  All built-in commands check admin privilege before executing.
+  Non-admin users receive a standardised denial message:
+
+      🔒 Access denied: admins only.
+
+  Protected commands:
+    .reload <name> | .reload all    — Hot-reload module(s)
+    .modules                         — List active modules
+    .config reload                   — Reload config.json
+    .shutdown                        — Stop the bot
+
+  Public commands (no admin required):
+    .help [module_name]              — Auto-generated command help
+
+
+5. MODULE-LEVEL PERMISSIONS
+=============================
+
+  Modules can implement their own permission tiers beyond the binary
+  admin/non-admin model. Two recommended approaches:
+
+  Approach A: Username-based permission list stored in SQLite
+
+      def __init__(self, bot, manifest):
+          super().__init__(bot, manifest)
+          self._djs = set(self.retrieve("djs", default=[]))
+
+      def _is_dj(self, user_id: int) -> bool:
+          try:
+              user = self.bot.getUser(user_id)
+              return str(user.szUsername).lower() in self._djs
+          except Exception:
+              return False
+
+      def _cmd_adddj(self, textmessage, args):
+          if not self.is_admin(int(textmessage.nFromUserID)):
+              self.reply(textmessage, "Only admins can add DJs.")
+              return
+          username = args[0].lower() if args else ""
+          if not username:
+              self.reply(textmessage, "Usage: .adddj <username>")
+              return
+          self._djs.add(username)
+          self.store("djs", list(self._djs))
+          self.reply(textmessage, f"✅ {username} added as DJ.")
+
+      def _cmd_play(self, textmessage, args):
+          uid = int(textmessage.nFromUserID)
+          if not (self.is_admin(uid) or self._is_dj(uid)):
+              self.reply(textmessage, "🔒 Only DJs and admins can use .play.")
+              return
+          # proceed...
+
+  Approach B: Channel-based access (only users in a specific channel)
+
+      def _is_in_vip_channel(self, user_id: int) -> bool:
+          try:
+              user    = self.bot.getUser(user_id)
+              ch_id   = int(user.nChannelID)
+              vip_ids = self.retrieve("vip_channel_ids", default=[1])
+              return ch_id in vip_ids
+          except Exception:
+              return False
+
+
+6. RATE LIMITING AS SECURITY
+==============================
+
+  The RateLimiter sub-system protects the bot from being kicked by the server
+  due to flood. However, it does NOT protect against malicious high-volume
+  command spam from users.
+
+  To add command-level rate limiting per user, implement it in your module:
+
+      import time
+
+      def __init__(self, bot, manifest):
+          super().__init__(bot, manifest)
+          self._last_cmd: dict = {}   # {user_id: last_command_time}
+          self._cooldown = 5.0        # seconds between commands per user
+
+      def on_command(self, textmessage: TextMessage) -> None:
+          uid  = int(textmessage.nFromUserID)
+          now  = time.time()
+          last = self._last_cmd.get(uid, 0)
+
+          if now - last < self._cooldown:
+              remaining = round(self._cooldown - (now - last), 1)
+              self.reply(textmessage, f"⏳ Cooldown: {remaining}s remaining.")
+              return
+
+          self._last_cmd[uid] = now
+          # proceed with command...
+
+
+7. SECURITY BEST PRACTICES
+============================
+
+  1. PROTECT config.json
+     Do not commit it to public repositories. Add to .gitignore.
+     Use restrictive filesystem permissions (chmod 600 on Linux).
+
+  2. KEEP ADMIN LIST MINIMAL
+     Only add usernames you personally control and trust.
+     Server-level admins automatically inherit bot admin access.
+
+  3. DO NOT TRUST USER-PROVIDED IDs
+     When a user provides a user_id as text (e.g., ".ban 42"), always
+     validate that the target user exists via self.bot.getUser(id).
+
+  4. SANITISE INPUT
+     Do not execute arbitrary user-provided strings as code or commands.
+     Validate all arguments with explicit type checks.
+
+  5. USE is_admin() CONSISTENTLY
+     Never implement your own username comparison — always use is_admin().
+     It handles case, stripping, and both ACL tiers correctly.
+
+  6. LOG PRIVILEGE ESCALATION ATTEMPTS
+     Log when a non-admin user attempts to use a protected command:
+
+         if not self.is_admin(uid):
+             self.log.warning(
+                 f"Unauthorised access attempt: user '{username}' "
+                 f"tried to use '{trigger}'"
+             )
+             self.reply(textmessage, "🔒 Access denied.")
+             return
+
+
+SEE ALSO
+========
+  02_configuration.txt     acl section configuration
+  10_builtin_commands.txt  Built-in protected commands
+
+================================================================================

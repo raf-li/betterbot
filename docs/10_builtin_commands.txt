@@ -1,0 +1,244 @@
+================================================================================
+BETTERBOT FRAMEWORK
+10 — BUILT-IN COMMANDS REFERENCE
+================================================================================
+
+This document is the complete reference for all commands that are built into
+the BotEngine core. These commands are always available regardless of which
+modules are loaded.
+
+--------------------------------------------------------------------------------
+
+OVERVIEW
+========
+
+  Built-in commands are processed by BotEngine._handle_builtin_command()
+  BEFORE the module command map is consulted. This means they take priority
+  over any module that might try to register the same trigger.
+
+  RESERVED TRIGGERS (do not use in modules):
+    .help, /help, .reload, /reload, .modules, /modules,
+    .config, /config, .shutdown, /shutdown
+
+  Access levels:
+    PUBLIC  — Any user may use this command.
+    ADMIN   — Only users in acl.admin_usernames or server-level admins.
+
+  Both "." and "/" prefixes work for all built-in commands.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+.help — Auto-Generated Help
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Access: PUBLIC
+
+  Aliases: .help, /help
+
+  Usage:
+    .help                 List all loaded modules with their commands.
+    .help <module_name>   Show detailed info for a specific module.
+
+  Description:
+    Generates and sends a help message from the loaded module manifests.
+    The output is entirely data-driven — no code changes are needed when
+    you add or remove modules.
+
+  Example output (.help):
+    📖 Available commands:
+
+    ▸ Example Module v1.0.0
+      .hello, /hello, .ping, /ping, .info, /info
+      BetterBot demonstration module.
+
+    ▸ Music Player v2.0.0
+      .play, /play, .stop, /stop, .queue, /queue
+      Stream audio files to TeamTalk channels.
+
+    Type .help <module_name> for detailed information.
+
+  Example output (.help music player):
+    ━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    📦 Music Player  v2.0.0
+       by Rafli (Fli)
+    ━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    Stream audio files to TeamTalk channels.
+
+    Commands:
+        .play
+        /play
+        .stop
+        /stop
+        .queue
+        /queue
+    ━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Notes:
+    - The module name search is case-insensitive and partial-match.
+      ".help music" matches "Music Player".
+    - If no modules are loaded, the fallback message is shown.
+    - Module description comes from [metadata] description in module.ini.
+    - Commands list comes from [commands] triggers in module.ini.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+.reload — Hot-Reload Modules
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Access: ADMIN
+
+  Aliases: .reload, /reload
+
+  Usage:
+    .reload <folder_name>   Hot-reload a specific module.
+    .reload all             Hot-reload all modules + scan for new ones.
+
+  Description:
+    Unloads the specified module (calling its cleanup()), evicts it from
+    sys.modules, re-imports it from disk, and re-registers it.
+    The bot remains connected and operational during the entire process.
+
+  Parameters:
+    <folder_name>   The module folder name (not the display name).
+                    Example: "music_player" not "Music Player".
+    all             Special keyword — reloads all currently loaded modules,
+                    then runs scan_and_load_all() to pick up any new modules.
+
+  Example output (.reload example_module):
+    ✅ Module 'example_module' reloaded successfully.
+    ❌ Failed to reload/load module 'bad_module'.
+
+  Example output (.reload all):
+    🔄 Reload all:
+    ✅ example_module
+    ✅ music_player
+    ❌ broken_module
+
+  Notes:
+    - If the module was not previously loaded, the command attempts load_module()
+      (first-time load) instead of reload.
+    - A failed reload is logged with the exact exception — check the log.
+    - The .reload all variant also scans for new modules (folders added since
+      bot startup).
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+.modules — List Active Modules
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Access: ADMIN
+
+  Aliases: .modules, /modules
+
+  Usage:
+    .modules
+
+  Description:
+    Displays a list of all currently active (loaded) modules, their versions,
+    and the command triggers they have registered.
+
+  Example output:
+    📦 Active Modules:
+      • Example Module v1.0.0 | .hello, /hello, .ping, /ping, .info, /info
+      • Music Player v2.0.0  | .play, /play, .stop, /stop
+
+  Notes:
+    - "Active" means successfully loaded and registered. Disabled modules
+      (enabled=false) and modules that failed to load are NOT shown.
+    - If no modules are loaded, the fallback message is shown.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+.config — Configuration Management
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Access: ADMIN
+
+  Aliases: .config, /config
+
+  Usage:
+    .config reload          Reload config.json from disk.
+
+  Description:
+    Reads config.json from disk and applies hot-reloadable settings at
+    runtime. Useful for updating the admin list or other settings without
+    requiring a full bot restart.
+
+  Fields applied by .config reload (HOT-RELOAD):
+    - acl.admin_usernames          → Updated admin whitelist
+    - bot.command_prefix           → Updated command prefixes
+    - bot.response_mode            → Updated response mode
+
+  Fields NOT applied (require bot restart):
+    - server.*                     → Server connection settings
+    - auth.*                       → Login credentials
+    - channel.*                    → Target channel
+    - bot.modules_dir              → Module directory
+    - bot.rate_limit_ms            → Rate limiter delay
+    - bot.max_queue_size           → Queue capacity
+    - storage.db_path              → Database path
+
+  Example output:
+    ✅ config.json reloaded successfully.
+    ❌ Failed to reload config.json — check the log for details.
+
+  Notes:
+    - After a successful reload, the EventBus emits "core.config_reloaded"
+      with the new config dict as data. Modules can subscribe to this event
+      to apply their own config-driven settings at runtime.
+    - If config.json contains invalid JSON, the reload fails and the
+      previous configuration remains active.
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+.shutdown — Graceful Bot Shutdown
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+  Access: ADMIN
+
+  Aliases: .shutdown, /shutdown
+
+  Usage:
+    .shutdown
+
+  Description:
+    Initiates a graceful shutdown sequence:
+      1. Sends a farewell message to the issuing user.
+      2. Waits 500ms for the message to be delivered.
+      3. Calls BotEngine.stop(), which:
+           a. Cancels any pending reconnect timer.
+           b. Stops the Watchdog observer.
+           c. Stops the Scheduler.
+           d. Stops the RateLimiter queue.
+           e. Calls cleanup() on every loaded module.
+           f. Closes the Storage database connection.
+           g. Calls doLogout() and disconnect().
+
+  Example output:
+    👋 Bot is shutting down. See you!
+
+  Notes:
+    - The farewell message is routed through the RateLimiter queue.
+      The 500ms delay ensures it is sent before the queue is stopped.
+    - This is the cleanest way to stop the bot remotely. Prefer it over
+      terminating the process with SIGKILL (which skips cleanup).
+    - SIGINT (Ctrl+C) and SIGTERM also trigger the same shutdown sequence.
+
+
+RESPONSE ROUTING
+=================
+
+  Built-in commands respect the bot's response_mode setting:
+    "auto"    → Reply to PM with PM; reply to channel message in channel.
+    "pm"      → Always reply as PM to the sender.
+    "channel" → Always reply in the bot's current channel.
+
+  See 02_configuration.txt for response_mode documentation.
+
+
+SEE ALSO
+========
+  08_acl_and_security.txt  Admin privilege model
+  09_hot_reload.txt        Hot-reload system internals
+
+================================================================================

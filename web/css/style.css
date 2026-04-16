@@ -1,0 +1,93 @@
+:root {
+    --bg-base: #0a0a0a;
+    --bg-surface: #1e1e1e;
+    --text-main: #ffffff; /* Contrast Ratio > 7:1 against bg-base */
+    --text-muted: #d4d4d4; 
+    --accent: #5eacff; /* Bright enough for AAA contrast against deep black */
+    --error: #ff7b7b;
+    --focus-ring: #ffcc00;
+}
+
+body {
+    background-color: var(--bg-base);
+    color: var(--text-main);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    margin: 0; padding: 0;
+    line-height: 1.6;
+    font-size: 1.125rem;
+}
+
+.sr-only {
+    position: absolute; width: 1px; height: 1px;
+    padding: 0; margin: -1px; overflow: hidden;
+    clip: rect(0, 0, 0, 0); border: 0;
+}
+
+*:focus-visible {
+    outline: 4px solid var(--focus-ring);
+    outline-offset: 4px;
+}
+
+header {
+    background: var(--bg-surface);
+    padding: 1.5rem 2rem;
+    display: flex; justify-content: space-between;
+    align-items: center;
+    border-bottom: 3px solid var(--text-muted);
+}
+header h1 { margin: 0; font-size: 1.7rem; }
+header nav button { width: auto; display: inline-block; padding: 0.5rem 1.5rem; margin-left: 1rem; }
+
+.glass-panel {
+    background: rgba(30, 30, 30, 0.9);
+    border: 2px solid var(--text-muted);
+    padding: 2.5rem; border-radius: 8px;
+    max-width: 600px;
+    margin: 3rem auto;
+}
+
+form { display: flex; flex-direction: column; }
+label { font-weight: bold; margin-top: 1.5rem; color: var(--text-main); }
+input, select, button {
+    font-size: 1.2rem; padding: 1rem; margin-top: 0.5rem;
+    width: 100%; box-sizing: border-box;
+    background: #2a2a2a; color: #fff;
+    border: 2px solid var(--text-muted);
+    border-radius: 6px;
+}
+input:focus, select:focus {
+    border-color: var(--accent);
+}
+button {
+    font-weight: bold;
+    cursor: pointer;
+}
+button.primary {
+    background: var(--text-main);
+    color: var(--bg-base);
+    border: none;
+    margin-top: 2rem;
+}
+button.primary:hover {
+    background: var(--accent);
+}
+
+.hidden { display: none !important; }
+
+.error-text {
+    color: var(--bg-base);
+    background-color: var(--error);
+    padding: 1rem;
+    font-weight: bold;
+    border-radius: 4px;
+    margin-bottom: 1rem;
+}
+
+.module-list { list-style: none; padding: 0; max-width: 800px; margin: 2rem auto; }
+.module-item {
+    background: var(--bg-surface);
+    border: 2px solid var(--text-muted);
+    padding: 2rem; margin-bottom: 1.5rem;
+    border-radius: 8px;
+}
+.module-item h2 { margin: 0 0 1rem 0; font-size: 1.8rem; }

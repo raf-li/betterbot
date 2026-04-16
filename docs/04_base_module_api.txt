@@ -1,0 +1,321 @@
+================================================================================
+BETTERBOT FRAMEWORK
+04 — BASE MODULE API REFERENCE
+================================================================================
+
+Complete reference for the BaseModule abstract class. Every BetterBot module
+must inherit this class. This document covers every property, method, and
+event hook available to module developers.
+
+--------------------------------------------------------------------------------
+
+CLASS SIGNATURE
+================
+
+  class BaseModule(ABC)
+    Module: core.base
+    Imported from: from core.base import BaseModule
+
+  Constructor (called automatically by ModuleLoader):
+
+    __init__(self, bot: BotEngine, manifest: Dict[str, Any])
+
+    Parameters:
+      bot      : The BotEngine instance. Gives access to all sub-systems.
+      manifest : Parsed metadata from module.ini.
+
+    Do not call super().__init__() with different arguments.
+    Always call super().__init__(bot, manifest) first in your __init__.
+
+
+PROPERTIES (READ-ONLY)
+=======================
+
+  self.bot          → BotEngine
+    The main bot engine instance. Provides direct access to the TeamTalk API
+    and all sub-systems. Rarely needed — use shortcuts instead.
+
+  self.manifest     → dict
+    The raw parsed metadata from module.ini. Keys: name, version, author,
+    description, commands, dependencies, enabled, ini_path.
+
+  self.log          → logging.Logger
+    A Python logger pre-scoped to this module's display name.
+    Log levels: debug, info, warning, error, exception, critical.
+
+    Example:
+        self.log.info("Module initialised.")
+        self.log.warning("Config value missing, using default.")
+        self.log.exception("Error processing command.")
+
+  self.name         → str
+    Display name from module.ini [metadata] name field.
+
+  self.version      → str
+    Version string from module.ini [metadata] version field.
+
+  self.commands     → List[str]
+    List of command triggers from module.ini [commands] triggers.
+
+  self.shared_data  → Dict[str, Any]
+    Reference to the bot's in-memory cross-module state dictionary.
+    See 00_overview.txt for shared_data vs Storage comparison.
+
+  self.storage      → Storage
+    Direct reference to the Storage sub-system instance.
+
+  self.scheduler    → Scheduler
+    Direct reference to the Scheduler sub-system instance.
+
+  self.events       → EventBus
+    Direct reference to the EventBus sub-system instance.
+
+  self.bot.state    → BotState (enum)
+    Current lifecycle state of the bot. Values:
+      BotState.IDLE, CONNECTING, CONNECTED, LOGGING_IN,
+      LOGGED_IN, IN_CHANNEL, RECONNECTING, STOPPING
+
+
+ABSTRACT METHODS (MUST IMPLEMENT)
+===================================
+
+  on_command(self, textmessage: TextMessage) → None
+  ---------------------------------------------------
+    Called when a user sends a command matching one of this module's triggers.
+    Implement your command dispatch logic here.
+
+    The textmessage parameter:
+      textmessage.szMessage      (str) : Full message text including trigger.
+      textmessage.nFromUserID    (int) : Sender's session User ID.
+      textmessage.szFromUsername (str) : Sender's account username.
+      textmessage.nMsgType       (int) : 1 = PM, 2 = Channel message.
+      textmessage.nChannelID     (int) : Source channel (0 if PM).
+
+  cleanup(self) → None
+  ----------------------
+    Called when the module is unloaded (hot-reload, .reload command, shutdown).
+    Must release all resources. See section "Cleanup Contract" below.
+
+
+MESSAGING METHODS
+==================
+
+  self.reply(original_msg, content) → None
+  -----------------------------------------
+    Reply to a message, automatically matching its context.
+    PM → PM reply. Channel message → same channel reply.
+
+    Parameters:
+      original_msg (TextMessage) : The triggering message.
+      content      (str)         : Reply text.
+
+  self.send_pm(user_id, content) → None
+  ---------------------------------------
+    Send a private message. Routed through the RateLimiter.
+
+    Parameters:
+      user_id (int) : Target TeamTalk session User ID.
+      content (str) : Message text.
+
+    Note: Long messages are automatically split (via buildTextMessage).
+
+  self.send_channel_msg(channel_id, content) → None
+  ---------------------------------------------------
+    Send a message to a channel. Routed through the RateLimiter.
+
+    Parameters:
+      channel_id (int) : Target channel ID.
+      content    (str) : Message text.
+
+  self.is_admin(user_id) → bool
+  ------------------------------
+    Check admin privilege. Returns True if user is admin.
+    See 08_acl_and_security.txt for the full privilege model.
+
+
+STORAGE METHODS
+================
+
+  self.store(key, value) → None
+    Persist value under (self.name, key) in SQLite.
+
+  self.retrieve(key, default=None) → Any
+    Read value from (self.name, key). Returns default if missing.
+
+  self.delete_stored(key) → bool
+    Delete (self.name, key). Returns True if deleted.
+
+  self.clear_storage() → int
+    Delete all keys for this module. Returns count.
+
+
+SCHEDULER METHODS
+==================
+
+  self.schedule(name, func, interval, run_immediately=False) → None
+    Register a recurring task. Full internal name: "{self.name}.{name}".
+
+  self.cancel(name) → bool
+    Cancel a task by short name. Returns True if found.
+
+  self.cancel_all() → int
+    Cancel all tasks for this module. Returns count.
+
+
+EVENT BUS METHODS
+==================
+
+  self.emit(event_name, data=None) → int
+    Publish an event. Returns subscriber count.
+
+  self.subscribe(event_name, callback) → None
+    Subscribe to an event.
+
+  self.unsubscribe(event_name, callback) → bool
+    Remove a specific subscription.
+
+  self.unsubscribe_all() → int
+    Remove all subscriptions by this module. Returns count.
+
+
+EVENT HOOKS (OPTIONAL OVERRIDES)
+==================================
+
+  Override any of the following methods to respond to TeamTalk SDK events.
+  Default implementation is pass — override only what you need.
+
+  on_text_message(self, textmessage: TextMessage)
+    Every incoming text message, before command routing.
+    Fires regardless of whether the message is a command.
+    Use for logging, filtering, statistics.
+
+  on_user_join(self, user: User)
+    Any user (or the bot itself) joins any channel.
+    Check user.nChannelID to filter for the bot's current channel.
+
+  on_user_left(self, channel_id: int, user: User)
+    Any user leaves any channel.
+
+  on_user_state_change(self, user: User)
+    User state changes: mute, voice transmission, status message, etc.
+
+  on_user_audio_block(self, user_id: int, stream_type: StreamType)
+    An audio block from a user is ready for processing.
+    Applies to VOICE and MEDIAFILE stream types.
+    IMPORTANT: Call self.bot.releaseUserAudioBlock() after consuming.
+
+  on_connection_success(self)
+    TCP/UDP connection to the server established (pre-login).
+
+  on_connection_lost(self)
+    Connection dropped. Auto-reconnect will follow automatically.
+
+  on_cmd_myself_logged_in(self, user_id: int, useraccount: UserAccount)
+    Bot authenticated with the server. Ideal place to register scheduled
+    tasks and event subscriptions.
+
+  on_user_logged_in(self, user: User)
+    Another user logged in to the server.
+
+  on_user_logged_out(self, user: User)
+    A user logged out from the server.
+
+  on_channel_new(self, channel: Channel)
+    A new channel was created on the server.
+
+  on_channel_update(self, channel: Channel)
+    A channel's properties were updated.
+
+  on_channel_remove(self, channel: Channel)
+    A channel was removed from the server.
+
+  on_file_new(self, remotefile: RemoteFile)
+    A file was uploaded to a channel.
+
+  on_file_remove(self, remotefile: RemoteFile)
+    A file was removed from a channel.
+
+  on_stream_media_file(self, mediafileinfo: MediaFileInfo)
+    Media file streaming status changed.
+
+  on_server_update(self, serverproperties: ServerProperties)
+    Server properties updated.
+
+  on_kicked_from_channel(self, channel_id: int, user: User)
+    The bot was kicked from a channel.
+
+
+CLEANUP CONTRACT
+=================
+
+  cleanup() is called before the module is removed from memory.
+  It must complete all of the following:
+
+    [ ] Stop any background threads (set stop events, call join())
+    [ ] Save critical state with self.store()
+    [ ] Call self.cancel_all() — remove Scheduler jobs
+    [ ] Call self.unsubscribe_all() — remove EventBus callbacks
+    [ ] Close external resources (files, sockets, DB connections)
+
+  Failure to call cancel_all() causes ghost scheduled jobs.
+  Failure to call unsubscribe_all() causes ghost callbacks.
+
+  Both of these conditions persist across hot-reloads and produce
+  difficult-to-debug duplicate execution.
+
+
+COMPLETE TEMPLATE
+==================
+
+    from __future__ import annotations
+    import threading
+    from typing import TYPE_CHECKING, Any, Dict
+    from core.base import BaseModule
+    from TeamTalkPy.TeamTalk5 import TextMessage, User, UserAccount
+
+    if TYPE_CHECKING:
+        from core.engine import BotEngine
+
+    class MyModule(BaseModule):
+
+        def __init__(self, bot: "BotEngine", manifest: Dict[str, Any]) -> None:
+            super().__init__(bot, manifest)
+            self._stop_event = threading.Event()
+
+            # Restore state
+            self._counter = self.retrieve("counter", default=0)
+            self.log.info(f"{self.name} v{self.version} loaded.")
+
+        def on_command(self, textmessage: TextMessage) -> None:
+            trigger = str(textmessage.szMessage).split()[0].lower().lstrip("./")
+            if trigger == "count":
+                self._counter += 1
+                self.store("counter", self._counter)
+                self.reply(textmessage, f"Count: {self._counter}")
+
+        def cleanup(self) -> None:
+            self._stop_event.set()
+            self.store("counter", self._counter)
+            self.cancel_all()
+            self.unsubscribe_all()
+            self.log.info(f"{self.name} cleaned up.")
+
+        def on_cmd_myself_logged_in(self, user_id: int, useraccount: UserAccount) -> None:
+            self.schedule("heartbeat", self._heartbeat, interval=60)
+            self.subscribe("core.state_changed", self._on_state)
+
+        def _heartbeat(self) -> None:
+            self.log.debug("Heartbeat OK.")
+
+        def _on_state(self, data: dict) -> None:
+            self.log.info(f"State changed: {data['old']} → {data['new']}")
+
+
+SEE ALSO
+========
+  03_creating_modules.txt  Module development guide
+  05_storage_system.txt    Storage details
+  06_scheduler_system.txt  Scheduler details
+  07_eventbus_system.txt   EventBus details
+
+================================================================================

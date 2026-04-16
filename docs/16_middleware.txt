@@ -1,0 +1,46 @@
+================================================================================
+BETTERBOT FRAMEWORK
+16 — MIDDLEWARE PIPELINE
+================================================================================
+
+The Middleware system allows you to intercept commands before they reach a 
+module and after they execute.
+
+--------------------------------------------------------------------------------
+1. BEFORE MIDDLEWARE
+--------------------------------------------------------------------------------
+
+Use cases: Global ban checks, blacklisting triggers, maintenance mode.
+Return `False` to abort the command.
+
+    def my_check(self, ctx):
+        if ctx.username == "bad_user":
+            return False
+        return True
+
+--------------------------------------------------------------------------------
+2. AFTER MIDDLEWARE
+--------------------------------------------------------------------------------
+
+Use cases: Logging, cleanup, reporting errors to Admins.
+Always executed after command completion.
+
+    def my_logger(self, ctx, error=None):
+        if error:
+            print(f"Error in {ctx.command}: {error}")
+
+--------------------------------------------------------------------------------
+3. REGISTRATION
+--------------------------------------------------------------------------------
+
+Typically registered in `on_cmd_myself_logged_in`:
+
+    self.add_middleware(self.my_check, phase="before")
+    self.add_middleware(self.my_logger, phase="after")
+
+--------------------------------------------------------------------------------
+4. LIFECYCLE
+--------------------------------------------------------------------------------
+
+Middlewares are global. Ensure you call `self.remove_all_middleware()` in your 
+module's `cleanup()` method.

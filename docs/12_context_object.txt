@@ -1,0 +1,56 @@
+================================================================================
+BETTERBOT FRAMEWORK
+12 — COMMAND CONTEXT OBJECT
+================================================================================
+
+The Context object is the heart of command processing in BetterBot. It wraps
+the raw TeamTalk TextMessage with metadata, helpers, and lazy-resolved data.
+
+--------------------------------------------------------------------------------
+1. ANATOMY OF CTX
+--------------------------------------------------------------------------------
+
+Attributes:
+- trigger    : Full trigger (e.g. ".play")
+- prefix     : Used prefix ("." or "/")
+- command    : Command name ("play")
+- args       : List of arguments
+- raw_args   : Raw string of arguments
+- username   : Sender's permanent account name
+- user_id    : Session ID
+- channel_id : Current channel
+- meta       : Dictionary for middleware data storage
+
+Properties (Lazy):
+- user       : TeamTalk User object (resolved on demand)
+- user_display: Nickname or username fallback
+- is_admin   : Boolean (admin check cached)
+- is_pm / is_channel_msg: Message source flags
+
+--------------------------------------------------------------------------------
+2. MESSAGING HELPERS
+--------------------------------------------------------------------------------
+
+ctx.reply(text)        : Sends a reply matching the original source (PM or CH)
+ctx.reply_pm(text)     : Always sends back a Private Message
+ctx.reply_channel(cid) : Always sends to the channel
+
+--------------------------------------------------------------------------------
+3. ARGUMENT HELPERS
+--------------------------------------------------------------------------------
+
+- ctx.arg(index, default) : Safely get an argument by index.
+- ctx.require_args(count, usage) : Logic check for min args with auto-hint.
+
+Example:
+    def on_command(self, ctx: Context):
+        if not ctx.require_args(1, "Usage: .play <filename>"):
+            return
+        filename = ctx.arg(0)
+        ctx.reply(f"Playing {filename}...")
+
+--------------------------------------------------------------------------------
+4. ACCESS DENIAL
+--------------------------------------------------------------------------------
+
+- ctx.deny(reason) : Standardised "Access Denied" message.

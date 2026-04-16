@@ -1,0 +1,330 @@
+================================================================================
+BETTERBOT FRAMEWORK
+11 — ADVANCED PATTERNS
+================================================================================
+
+This document covers advanced techniques for building production-quality
+BetterBot modules, including state management, cross-module communication,
+performance considerations, and testing strategies.
+
+--------------------------------------------------------------------------------
+
+1. COMPLETE MODULE WITH ALL SYSTEMS
+=====================================
+
+  The following example is a production-quality module that combines all
+  core sub-systems: Storage, Scheduler, EventBus, and proper lifecycle.
+
+  modules/welcome_manager/__init__.py:
+
+      from __future__ import annotations
+      import threading
+      from typing import Any, Dict, TYPE_CHECKING
+
+      from core.base import BaseModule
+      from TeamTalkPy.TeamTalk5 import TextMessage, User, UserAccount
+
+      if TYPE_CHECKING:
+          from core.engine import BotEngine
+
+      class WelcomeManager(BaseModule):
+          """
+          Greets users when they join the channel, tracks visit counts,
+          announces milestones, and allows custom welcome messages per user.
+          """
+
+          def __init__(self, bot: "BotEngine", manifest: Dict[str, Any]) -> None:
+              super().__init__(bot, manifest)
+
+              # Restore all state from SQLite
+              self._enabled         = self.retrieve("enabled",         default=True)
+              self._welcome_msg     = self.retrieve("welcome_msg",     default="Welcome, {name}!")
+              self._milestone_count = self.retrieve("milestone_count", default=100)
+
+              self.log.info(f"{self.name} loaded. enabled={self._enabled}")
+
+          def on_command(self, textmessage: TextMessage) -> None:
+              uid     = int(textmessage.nFromUserID)
+              raw     = str(textmessage.szMessage).strip()
+              trigger = raw.split()[0].lower().lstrip("./")
+              args    = raw.split()[1:]
+
+              dispatch = {
+                  "welcome":       self._cmd_welcome,
+                  "setwelcome":    self._cmd_setwelcome,
+                  "welcomestat":   self._cmd_stats,
+                  "togglewelcome": self._cmd_toggle,
+              }
+              handler = dispatch.get(trigger)
+              if handler:
+                  handler(textmessage, args, uid)
+
+          def cleanup(self) -> None:
+              self.store("enabled",         self._enabled)
+              self.store("welcome_msg",     self._welcome_msg)
+              self.store("milestone_count", self._milestone_count)
+              self.cancel_all()
+              self.unsubscribe_all()
+              self.log.info(f"{self.name} cleaned up.")
+
+          # ── Event hooks ───────────────────────────────────────────────────
+
+          def on_cmd_myself_logged_in(self, user_id: int, account: UserAccount) -> None:
+              self.subscribe("core.state_changed", self._on_state_change)
+              self.schedule("daily_reset", self._daily_reset, interval=86400)
+
+          def on_user_join(self, user: User) -> None:
+              if not self._enabled:
+                  return
+              if int(user.nUserID) == self.bot.getMyUserID():
+                  return
+              if int(user.nChannelID) != self.bot.getMyChannelID():
+                  return
+
+              username  = str(user.szUsername)
+              nickname  = str(user.szNickname)
+
+              # Retrieve and update visit count
+              count = self.retrieve(f"visits.{username}", default=0) + 1
+              self.store(f"visits.{username}", count)
+
+              # Check for custom message
+              custom = self.retrieve(f"custom_msg.{username}")
+              if custom:
+                  msg = custom
+              else:
+                  msg = self._welcome_msg.replace("{name}", nickname)
+                  msg = msg.replace("{count}", str(count))
+
+              self.bot.send_channel_msg(self.bot.getMyChannelID(), msg)
+
+              # Check milestone
+              if count == self._milestone_count:
+                  milestone_msg = f"🎉 {nickname} just made their {count}th visit!"
+                  self.bot.send_channel_msg(self.bot.getMyChannelID(), milestone_msg)
+                  self.emit("welcome_manager.milestone_reached", {
+                      "username": username,
+                      "count":    count,
+                  })
+
+          # ── Command handlers ──────────────────────────────────────────────
+
+          def _cmd_welcome(self, textmessage, args, uid) -> None:
+              self.reply(textmessage, f"Current message: {self._welcome_msg}")
+
+          def _cmd_setwelcome(self, textmessage, args, uid) -> None:
+              if not self.is_admin(uid):
+                  self.reply(textmessage, "🔒 Admins only.")
+                  return
+              if not args:
+                  self.reply(textmessage, "Usage: .setwelcome <message> (use {name} and {count})")
+                  return
+              self._welcome_msg = " ".join(args)
+              self.store("welcome_msg", self._welcome_msg)
+              self.reply(textmessage, f"✅ Welcome message updated: {self._welcome_msg}")
+
+          def _cmd_stats(self, textmessage, args, uid) -> None:
+              if not self.is_admin(uid):
+                  self.reply(textmessage, "🔒 Admins only.")
+                  return
+              if not args:
+                  self.reply(textmessage, "Usage: .welcomestat <username>")
+                  return
+              target = args[0].lower()
+              count  = self.retrieve(f"visits.{target}", default=0)
+              self.reply(textmessage, f"📊 {target} has been welcomed {count} time(s).")
+
+          def _cmd_toggle(self, textmessage, args, uid) -> None:
+              if not self.is_admin(uid):
+                  self.reply(textmessage, "🔒 Admins only.")
+                  return
+              self._enabled = not self._enabled
+              self.store("enabled", self._enabled)
+              status = "enabled" if self._enabled else "disabled"
+              self.reply(textmessage, f"✅ Welcome system {status}.")
+
+          # ── Internal ──────────────────────────────────────────────────────
+
+          def _on_state_change(self, data: dict) -> None:
+              if data.get("new") == "in_channel":
+                  self.log.info("Back in channel — welcome system active.")
+
+          def _daily_reset(self) -> None:
+              self.log.info("Daily reset: clearing today's welcome counters.")
+              # Reset daily counters (but keep total visit counters)
+
+
+2. USING SHARED_DATA FOR REAL-TIME CROSS-MODULE STATE
+======================================================
+
+  shared_data is a plain dict on the BotEngine. Use it for values that:
+    - Change frequently (current song title, active user list)
+    - Have no value if the bot is not running
+    - Are always recalculated on startup
+
+  Namespacing convention — use "module_name.key":
+
+      # Music player sets:
+      self.shared_data["music_player.now_playing"]  = "Hey Jude"
+      self.shared_data["music_player.is_streaming"] = True
+
+      # Display overlay reads:
+      title     = self.shared_data.get("music_player.now_playing", "Nothing")
+      streaming = self.shared_data.get("music_player.is_streaming", False)
+
+  THREAD SAFETY WARNING:
+    shared_data is a plain Python dict. Dict reads/writes are GIL-protected
+    in CPython for simple operations (get/set a key), but compound operations
+    are not atomic. For mutable containers (lists, sets), copy before reading:
+
+        users = list(self.shared_data.get("tracker.users", []))  # snapshot
+
+    If your module writes from a background thread, protect with a Lock.
+
+
+3. BACKGROUND THREADS IN MODULES
+==================================
+
+  Sometimes a module needs a long-running background thread (e.g., a streaming
+  audio loop). This is the correct pattern:
+
+      import threading
+
+      def __init__(self, bot, manifest):
+          super().__init__(bot, manifest)
+          self._stop_event = threading.Event()
+          self._thread = threading.Thread(
+              target=self._worker_loop,
+              daemon=True,
+              name=f"{self.name}-worker",
+          )
+          self._thread.start()
+
+      def _worker_loop(self):
+          while not self._stop_event.is_set():
+              # do periodic work
+              self._stop_event.wait(timeout=1.0)   # sleep without blocking stop
+
+      def cleanup(self):
+          self._stop_event.set()
+          self._thread.join(timeout=5)
+          if self._thread.is_alive():
+              self.log.warning("Worker thread did not stop within 5 seconds.")
+          self.cancel_all()
+          self.unsubscribe_all()
+
+  KEY RULES:
+    - Use daemon=True so the thread dies if the process exits unexpectedly.
+    - Use threading.Event for stop signalling (never time.sleep in a bare loop).
+    - Always call thread.join() in cleanup() with a reasonable timeout.
+    - Catch and log exceptions inside the thread — unhandled exceptions in
+      daemon threads are silently ignored.
+
+
+4. COMMAND COOLDOWN PER USER
+==============================
+
+  Prevent command spam with a per-user cooldown:
+
+      import time
+
+      def __init__(self, bot, manifest):
+          super().__init__(bot, manifest)
+          self._cooldowns: dict = {}   # {username: last_use_timestamp}
+          self._cooldown_secs = 10
+
+      def _check_cooldown(self, username: str) -> float:
+          """Returns remaining cooldown in seconds (0 if no cooldown)."""
+          last = self._cooldowns.get(username, 0)
+          elapsed  = time.time() - last
+          remaining = self._cooldown_secs - elapsed
+          return max(0.0, remaining)
+
+      def _apply_cooldown(self, username: str) -> None:
+          self._cooldowns[username] = time.time()
+
+      def on_command(self, textmessage: TextMessage) -> None:
+          username = str(textmessage.szFromUsername)
+          remaining = self._check_cooldown(username)
+          if remaining > 0:
+              self.reply(textmessage, f"⏳ Please wait {remaining:.1f}s.")
+              return
+          self._apply_cooldown(username)
+          # ... handle command
+
+
+5. VERSIONING AND GRACEFUL DEPRECATION
+=========================================
+
+  When you release a new version of a module that changes stored data schema:
+
+      def __init__(self, bot, manifest):
+          super().__init__(bot, manifest)
+          schema_version = self.retrieve("_schema_version", default=1)
+
+          if schema_version < 2:
+              self._migrate_v1_to_v2()
+
+      def _migrate_v1_to_v2(self) -> None:
+          """Migrate stored data from schema v1 to v2."""
+          self.log.info("Migrating storage schema v1 → v2…")
+          old_data = self.retrieve("user_data", default={})
+          # Restructure old_data as needed
+          new_data = {k: {"count": v} for k, v in old_data.items()}
+          self.store("user_data_v2", new_data)
+          self.delete_stored("user_data")
+          self.store("_schema_version", 2)
+          self.log.info("Migration complete.")
+
+
+6. REACTING TO BOT STATE IN MODULES
+======================================
+
+  Modules can check or react to the bot's connection state at any time:
+
+      from core.engine import BotState
+
+      def some_method(self):
+          if self.bot.state != BotState.IN_CHANNEL:
+              self.log.warning("Bot is not in channel — skipping send.")
+              return
+          self.bot.send_channel_msg(ch_id, "Hello!")
+
+  Or subscribe to the state change event:
+
+      def on_cmd_myself_logged_in(self, user_id, account):
+          self.subscribe("core.state_changed", self._on_state)
+
+      def _on_state(self, data: dict) -> None:
+          if data["new"] == "reconnecting":
+              # Pause activities while disconnected
+              self.cancel("live_feed")
+          elif data["new"] == "in_channel":
+              # Resume activities on reconnect
+              self.schedule("live_feed", self._fetch_feed, interval=300)
+
+
+7. PERFORMANCE RECOMMENDATIONS
+================================
+
+  - Use self.log.debug() for high-frequency logs. Debug messages go to the
+    log file only (not console), keeping output readable.
+
+  - Avoid calling self.retrieve() in on_text_message() or other
+    high-frequency hooks. Cache values in instance variables during __init__
+    and persist them in cleanup().
+
+  - For large in-memory datasets, prefer shared_data over SQLite reads inside
+    command handlers. Populate from SQLite once on load; update both in sync.
+
+  - When sending many messages at once (e.g., listing a large queue), the
+    RateLimiter will queue them correctly, but consider batching output into
+    fewer, longer messages to reduce queue pressure.
+
+SEE ALSO
+========
+  03_creating_modules.txt  Module development fundamentals
+  05_storage_system.txt    Storage patterns
+  07_eventbus_system.txt   Event-driven decoupling
+
+================================================================================

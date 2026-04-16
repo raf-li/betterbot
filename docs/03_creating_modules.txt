@@ -1,0 +1,334 @@
+================================================================================
+BETTERBOT FRAMEWORK
+03 — CREATING MODULES
+================================================================================
+
+This document is a complete guide to building a BetterBot module from scratch,
+covering the required file structure, INI manifest, class implementation,
+event hooks, and best practices for production-quality modules.
+
+--------------------------------------------------------------------------------
+
+1. MODULE STRUCTURE
+====================
+
+  Every module is a Python package stored inside the modules/ directory.
+  The ModuleLoader identifies a valid module by the presence of module.ini.
+
+  Required structure:
+
+      modules/
+      └── your_module_name/      ← Folder name = module identifier
+          ├── module.ini          ← Metadata and command declarations (REQUIRED)
+          └── __init__.py         ← Module class (REQUIRED)
+
+  Optional but recommended:
+
+      └── your_module_name/
+          ├── module.ini
+          ├── __init__.py
+          ├── utils.py            ← Helper functions
+          ├── constants.py        ← Named constants
+          └── handlers.py         ← Separated command handlers
+
+  NAMING CONVENTION:
+    - Use snake_case for the folder name: music_player, not MusicPlayer.
+    - The folder name is used as the module identifier in .reload commands.
+
+
+2. MODULE.INI — MANIFEST FILE
+==============================
+
+  module.ini defines the module's metadata and tells the ModuleLoader which
+  command triggers belong to this module.
+
+  FULL REFERENCE:
+
+      [metadata]
+      name        = Music Player
+      version     = 2.1.0
+      author      = Rafli (Fli)
+      description = Streams audio files and playlists to TeamTalk channels.
+
+      [commands]
+      triggers = .play, /play, .stop, /stop, .skip, /skip, .queue, /queue
+
+      [dependencies]
+      pip_packages = mutagen, requests
+
+      [settings]
+      enabled = true
+
+  FIELD DESCRIPTIONS:
+
+    [metadata]
+      name        (string, REQUIRED)  Display name shown in .modules and .help.
+      version     (string)            Semantic version. Default: "0.0.0".
+      author      (string)            Author name. Default: "Unknown".
+      description (string)            One-line description shown in .help.
+
+    [commands]
+      triggers    (comma-separated)   All command strings this module handles.
+                                      Include the prefix (. or /) for each.
+                                      Duplicate triggers across modules are
+                                      resolved in load order (first wins).
+
+    [dependencies]
+      pip_packages (comma-separated)  External pip package names. The loader
+                                      verifies these are importable before
+                                      loading the module. If missing, the
+                                      module is skipped with an error log.
+
+    [settings]
+      enabled     (true / false)      Set to false to prevent loading.
+                                      Useful for temporarily disabling a module
+                                      without deleting it.
+
+  VERSIONING NOTE:
+    Follow Semantic Versioning (https://semver.org/):
+      MAJOR.MINOR.PATCH
+      1.0.0  →  1.0.1  (bug fix)
+      1.0.1  →  1.1.0  (new feature, backward compatible)
+      1.1.0  →  2.0.0  (breaking change)
+    The loader logs a notice whenever a module's version changes on reload.
+
+
+3. __INIT__.PY — THE MODULE CLASS
+===================================
+
+  The module class must:
+    1. Be defined in modules/your_module/__init__.py.
+    2. Inherit from BaseModule.
+    3. Implement on_command(self, textmessage) — abstract method.
+    4. Implement cleanup(self) — abstract method.
+
+  MINIMAL IMPLEMENTATION:
+
+      from core.base import BaseModule
+      from TeamTalkPy.TeamTalk5 import TextMessage
+
+      class YourModule(BaseModule):
+
+          def on_command(self, textmessage: TextMessage) -> None:
+              self.reply(textmessage, "Command received!")
+
+          def cleanup(self) -> None:
+              self.cancel_all()
+              self.unsubscribe_all()
+
+  FULL IMPLEMENTATION PATTERN:
+
+      from __future__ import annotations
+      from datetime import datetime
+      from typing import TYPE_CHECKING, Any, Dict
+      from core.base import BaseModule
+      from TeamTalkPy.TeamTalk5 import TextMessage, User
+
+      if TYPE_CHECKING:
+          from core.engine import BotEngine
+
+      class MusicPlayer(BaseModule):
+
+          # ── Initialisation ──────────────────────────────────────────────────
+
+          def __init__(self, bot: "BotEngine", manifest: Dict[str, Any]) -> None:
+              super().__init__(bot, manifest)
+
+              # Load initial state from persistent storage
+              self._volume: int = self.retrieve("volume", default=80)
+              self._is_playing: bool = False
+
+              self.log.info(f"{self.name} v{self.version} loaded. Volume: {self._volume}")
+
+          # ── Abstract methods (REQUIRED) ─────────────────────────────────────
+
+          def on_command(self, textmessage: TextMessage) -> None:
+              raw     = str(textmessage.szMessage).strip()
+              trigger = raw.split()[0].lower().lstrip("./")
+              args    = raw.split()[1:]   # Everything after the trigger
+
+              if trigger == "play":
+                  self._cmd_play(textmessage, args)
+              elif trigger == "stop":
+                  self._cmd_stop(textmessage)
+              elif trigger == "volume":
+                  self._cmd_volume(textmessage, args)
+              else:
+                  self.reply(textmessage, f"Unknown trigger '{trigger}'.")
+
+          def cleanup(self) -> None:
+              # 1. Stop any background threads
+              self._is_playing = False
+
+              # 2. Persist state before unload
+              self.store("volume", self._volume)
+
+              # 3. Remove scheduled tasks
+              self.cancel_all()
+
+              # 4. Remove event bus subscriptions
+              self.unsubscribe_all()
+
+              self.log.info(f"{self.name} cleaned up.")
+
+          # ── Command handlers ────────────────────────────────────────────────
+
+          def _cmd_play(self, textmessage: TextMessage, args: list) -> None:
+              if not args:
+                  self.reply(textmessage, "Usage: .play <filename>")
+                  return
+              filename = args[0]
+              self._is_playing = True
+              self.emit("music_player.track_started", {"file": filename})
+              self.reply(textmessage, f"▶️  Now playing: {filename}")
+
+          def _cmd_stop(self, textmessage: TextMessage) -> None:
+              self._is_playing = False
+              self.emit("music_player.track_stopped", {})
+              self.reply(textmessage, "⏹  Playback stopped.")
+
+          def _cmd_volume(self, textmessage: TextMessage, args: list) -> None:
+              if not args or not args[0].isdigit():
+                  self.reply(textmessage, f"Current volume: {self._volume}%")
+                  return
+              self._volume = max(0, min(100, int(args[0])))
+              self.store("volume", self._volume)
+              self.reply(textmessage, f"🔊 Volume set to {self._volume}%")
+
+          # ── Event hooks ─────────────────────────────────────────────────────
+
+          def on_cmd_myself_logged_in(self, user_id, useraccount) -> None:
+              # Register a recurring task: announce status every 30 minutes
+              self.schedule(
+                  name="status_announce",
+                  func=self._announce_status,
+                  interval=1800,
+                  run_immediately=False,
+              )
+
+          def _announce_status(self) -> None:
+              ch_id = self.bot.getMyChannelID()
+              status = "▶️ Playing" if self._is_playing else "⏸ Idle"
+              self.bot.send_channel_msg(ch_id, f"[Music Player] Status: {status}")
+
+
+4. COMMAND ROUTING
+===================
+
+  When a user types a command, the engine:
+
+    1. Extracts the first word (e.g., ".play" from ".play song.mp3")
+    2. Looks it up in the command map (built from all module.ini triggers)
+    3. Calls module.on_command(textmessage) on the matching module
+
+  Your on_command() receives the FULL original message. Parse it yourself:
+
+      def on_command(self, textmessage: TextMessage) -> None:
+          raw     = str(textmessage.szMessage).strip()
+          trigger = raw.split()[0].lower()              # ".play"
+          args    = raw.split()[1:]                     # ["song.mp3"]
+
+  BEST PRACTICE: Use a dispatch table (dict or if/elif chain) to route
+  multiple triggers to separate handler methods. Keep on_command() short.
+
+
+5. ACCESSING SENDER INFORMATION
+================================
+
+  The TextMessage object provides all information about the sender:
+
+      def on_command(self, textmessage: TextMessage) -> None:
+          user_id  = int(textmessage.nFromUserID)     # Session User ID
+          username = str(textmessage.szFromUsername)  # Account username
+          message  = str(textmessage.szMessage)       # Full message text
+          msg_type = int(textmessage.nMsgType)        # 1=PM, 2=Channel
+          ch_id    = int(textmessage.nChannelID)      # 0 if PM
+
+          # Check admin status
+          if self.is_admin(user_id):
+              self.reply(textmessage, "Welcome, admin.")
+          else:
+              self.reply(textmessage, f"Hello, {username}!")
+
+
+6. THE CLEANUP CONTRACT
+========================
+
+  cleanup() is GUARANTEED to be called before your module is removed from
+  memory, whether due to:
+    - Hot-reload (file changed on disk)
+    - .reload command
+    - Bot shutdown
+
+  A proper cleanup() must:
+    1. Stop any background threads your module started.
+    2. Save critical state to persistent storage.
+    3. Call self.cancel_all() to remove scheduled tasks.
+    4. Call self.unsubscribe_all() to remove event subscriptions.
+    5. Close any open files, sockets, or database connections.
+
+  FAILURE TO CLEAN UP PROPERLY will result in ghost threads, leaked
+  subscriptions, and undefined behaviour during hot-reload.
+
+  Template cleanup():
+
+      def cleanup(self) -> None:
+          self._stop_event.set()       # Signal thread to stop
+          self._thread.join(timeout=3) # Wait for it
+          self.store("state", self._state)
+          self.cancel_all()
+          self.unsubscribe_all()
+          self.log.info(f"{self.name} cleanup complete.")
+
+
+7. MODULE NAMING CONVENTIONS
+==============================
+
+  Folder name    : snake_case            music_player, word_filter
+  Class name     : PascalCase            MusicPlayer, WordFilter
+  Event names    : module_name.event     music_player.track_started
+  Storage keys   : short_snake_case      volume, last_song, user_count
+  Scheduler jobs : short_snake_case      status_announce, cleanup_old
+
+  Methods:
+    Command handlers   : _cmd_<trigger>   _cmd_play, _cmd_stop
+    Event callbacks    : _on_<event>      _on_track_started, _on_user_join
+    Scheduled tasks    : _<description>   _cleanup_old_data, _send_status
+
+
+8. AVOIDING COMMON MISTAKES
+=============================
+
+  ❌ Blocking the main thread:
+     Never use time.sleep() in on_command() or event hooks.
+     Use the Scheduler for deferred or periodic work.
+
+  ❌ Ignoring cleanup():
+     Not calling cancel_all() and unsubscribe_all() causes ghost jobs
+     and callbacks to persist after hot-reload.
+
+  ❌ Using User ID for identity:
+     TeamTalk User IDs change on every login. Use szUsername for identity.
+     Use is_admin(user_id) which resolves the username internally.
+
+  ❌ Importing other modules directly:
+     Modules must not import each other. Use the EventBus to communicate.
+
+  ❌ Hardcoding channel IDs:
+     channel IDs can change on server restart. Prefer bot.getMyChannelID()
+     or extract IDs from the User/Channel objects passed in event hooks.
+
+  ✅ Do: Use self.retrieve() to restore state after hot-reload.
+  ✅ Do: Use functools.partial() to pass arguments to scheduled tasks.
+  ✅ Do: Log with self.log — it is pre-scoped to your module name.
+  ✅ Do: Use self.is_admin() before executing privileged commands.
+
+
+SEE ALSO
+========
+  04_base_module_api.txt   Full BaseModule API reference
+  05_storage_system.txt    Persistent storage patterns
+  06_scheduler_system.txt  Task scheduling patterns
+  07_eventbus_system.txt   Inter-module communication
+
+================================================================================

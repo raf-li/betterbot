@@ -1,0 +1,47 @@
+================================================================================
+BETTERBOT FRAMEWORK
+14 — ADVANCED PERMISSIONS (RBAC)
+================================================================================
+
+Beyond the binary Admin/User model, BetterBot implements a 7-tier Role-Based 
+Access Control system.
+
+--------------------------------------------------------------------------------
+1. THE ROLE HIERARCHY
+--------------------------------------------------------------------------------
+
+0. BANNED    : Cannot use any commands.
+1. GUEST     : Limited access.
+2. MEMBER    : Standard user (Default).
+3. DJ        : Music and audio capabilities.
+4. MODERATOR : Channel moderation permissions.
+5. ADMIN     : Full system access.
+6. OWNER     : Bot creator/owner.
+
+--------------------------------------------------------------------------------
+2. USAGE IN MODULES
+--------------------------------------------------------------------------------
+
+Checking roles:
+    from core.permissions import Role
+
+    if not self.require_role(ctx, Role.DJ):
+        return
+
+--------------------------------------------------------------------------------
+3. ASSIGNING ROLES
+--------------------------------------------------------------------------------
+
+Use the built-in .role command (Admins only):
+- .role set <username> <role_name>
+- .role get <username>
+- .role list
+
+Role assignments are persistent and stored in the SQLite database.
+Users in the config.json 'admin_usernames' list are always Role.ADMIN+.
+--------------------------------------------------------------------------------
+4. BANNED STATUS
+--------------------------------------------------------------------------------
+
+Set a user's role to 'banned' to globally block them from interacting with 
+the bot.

@@ -1,0 +1,255 @@
+================================================================================
+BETTERBOT FRAMEWORK
+01 — GETTING STARTED
+================================================================================
+
+This document walks you through installing dependencies, configuring the bot,
+and running it for the first time in under five minutes.
+
+--------------------------------------------------------------------------------
+
+PREREQUISITES
+=============
+
+  - Python 3.8 or later  (https://www.python.org/downloads/)
+  - pip (bundled with Python 3.4+)
+  - TeamTalk 5 SDK DLL placed in TeamTalk_DLL/ (already provided)
+  - A TeamTalk 5 server account with a dedicated bot username/password
+
+  Verify your Python installation:
+
+      python --version
+      # Expected: Python 3.8.x or later
+
+
+1. INSTALL DEPENDENCIES
+========================
+
+  BetterBot requires one external Python package: watchdog.
+  Everything else (sqlite3, threading, json, etc.) is part of the
+  Python standard library.
+
+  Run the following command in the project root:
+
+      pip install watchdog
+
+  To confirm the installation was successful:
+
+      python -c "from watchdog.observers import Observer; print('OK')"
+      # Expected: OK
+
+
+2. CONFIGURE THE BOT
+=====================
+
+  Copy config.json and fill in your server details.
+  Open config.json in any text editor and update the following fields:
+
+  2.1  Server settings
+
+       "server": {
+           "host":      "your.teamtalk.server",   ← Server hostname or IP
+           "tcp_port":  10333,                     ← Default TeamTalk TCP port
+           "udp_port":  10333,                     ← Default TeamTalk UDP port
+           "encrypted": false                      ← Set true for TLS servers
+       }
+
+  2.2  Bot account
+
+       "auth": {
+           "nickname":    "BetterBot",             ← Display name on server
+           "username":    "bot_account",           ← Server account username
+           "password":    "secret",                ← Server account password
+           "client_name": "BetterBot/1.0"          ← Client identifier string
+       }
+
+  2.3  Target channel
+
+       "channel": {
+           "id":       1,                          ← Channel ID to join (int)
+           "password": ""                          ← Channel password if any
+       }
+
+       NOTE: To find a channel's ID, right-click on it in the TeamTalk client
+       and select "Channel Information". The numeric ID is displayed there.
+
+  2.4  Admin access
+
+       "acl": {
+           "admin_usernames": ["your_username"]    ← Your account username(s)
+       }
+
+       NOTE: Any user with server admin rights (uUserType = 2) is automatically
+       treated as an admin regardless of this list. See 08_acl_and_security.txt.
+
+  2.5  Optional — adjust rate limiting
+
+       "bot": {
+           "rate_limit_ms": 300,                   ← Ms between outgoing messages
+           "max_queue_size": 50                    ← Max queued messages
+       }
+
+       The defaults (300ms delay, 50 messages) are safe for most servers.
+       Lower rate_limit_ms values may cause kicks on strict servers.
+
+
+3. VERIFY THE CONFIGURATION
+============================
+
+  Run the following to confirm config.json is valid JSON and the core
+  imports correctly:
+
+      python -c "
+      import json, sys
+      sys.path.insert(0, '.')
+      config = json.load(open('config.json'))
+      from core.logger import setup_logging
+      setup_logging()
+      from core.engine import BotEngine
+      print('Configuration and imports OK.')
+      "
+
+  Expected output (the log path will differ):
+
+      [2026-04-15 12:00:00] [INFO] [core.logger] BetterBot Framework — Logging initialized
+      [2026-04-15 12:00:00] [INFO] [core.logger] Log file : E:\...\logs\log_20260415_120000.log
+      Configuration and imports OK.
+
+
+4. RUN THE BOT
+===============
+
+  Start the bot from the project root:
+
+      python main.py
+
+  Or specify a custom config file path:
+
+      python main.py path/to/my_config.json
+
+  Expected startup sequence in the console:
+
+      [INFO] BetterBot Framework v1.0.0 — © 2026 Rafli
+      [INFO] Reading configuration from: config.json
+      [INFO] ModuleLoader initialized. modules_path=...\modules
+      [INFO] RateLimiter started (delay=300ms, max_queue=50)
+      [INFO] Storage initialised at: ...\data\betterbot.db
+      [INFO] Scheduler started.
+      [INFO] BetterBot is starting…
+      [INFO] Scanning modules at: ...\modules
+      [INFO] Found 1 module(s): ['example_module']
+      [INFO] ✅ Module 'Example Module' v1.0.0 loaded.
+      [INFO] Watchdog active — monitoring: ...\modules
+      [INFO] Connecting to your.server.com:10333 (encrypted=False)…
+      [INFO] ✅ Connected! Logging in…
+      [INFO] ✅ Login successful! Bot User ID: 42
+      [INFO] Joining channel ID: 1…
+      [INFO] ✅ Joined channel 1. Bot is fully operational.
+
+  To stop the bot, press Ctrl+C. The bot performs a graceful shutdown,
+  calling cleanup() on every module and closing the database connection.
+
+
+5. TEST THE BOT
+================
+
+  Connect to the same TeamTalk server and channel with your personal account.
+  Send the following commands:
+
+      .ping           → Bot replies: 🏓 Pong! Bot is alive and ready.
+      .hello          → Bot greets you by name.
+      .info           → Bot shows version, uptime, and system info.
+      .help           → Bot lists all loaded modules and commands.
+
+  From your admin account:
+
+      .modules        → Lists active modules.
+      .reload all     → Reloads all modules.
+      .config reload  → Reloads config.json without restarting.
+
+
+6. ADDING YOUR FIRST CUSTOM MODULE
+====================================
+
+  Create the folder structure:
+
+      modules/
+      └── my_first_module/
+          ├── module.ini
+          └── __init__.py
+
+  Minimal module.ini:
+
+      [metadata]
+      name        = My First Module
+      version     = 1.0.0
+      author      = Your Name
+      description = A minimal BetterBot module.
+
+      [commands]
+      triggers = .greet, /greet
+
+      [settings]
+      enabled = true
+
+  Minimal __init__.py:
+
+      from core.base import BaseModule
+      from TeamTalkPy.TeamTalk5 import TextMessage
+
+      class MyFirstModule(BaseModule):
+          def on_command(self, textmessage: TextMessage) -> None:
+              name = str(textmessage.szFromUsername)
+              self.reply(textmessage, f"Hello, {name}! This is my first module.")
+
+          def cleanup(self) -> None:
+              self.cancel_all()
+              self.unsubscribe_all()
+
+  Save both files. The Watchdog will detect the new folder and load
+  the module automatically (no restart required).
+
+  Type .greet in the bot's channel to test it.
+
+  See 03_creating_modules.txt for the full module development guide.
+
+
+7. LOG FILES
+=============
+
+  Each bot run creates a new log file:
+
+      logs/log_YYYYMMDD_HHMMSS.log
+
+  Console output is INFO level.
+  Log file output is DEBUG level (includes all trace messages).
+
+  Old log files must be cleaned up manually. A log rotation module
+  can be built as a BetterBot module using the Scheduler system.
+
+
+TROUBLESHOOTING
+===============
+
+  Bot shows "Connection failed":
+    → Check that "host", "tcp_port", and "udp_port" in config.json are correct.
+    → Verify the server is reachable: ping your.teamtalk.server
+
+  Bot connects but shows "Login failed" (check log for SDK error code):
+    → Verify "username" and "password" are correct.
+    → Ensure the bot account exists on the server.
+
+  Module fails to load:
+    → Check the log for the exact error (import errors, missing fields in INI).
+    → Ensure module.ini has a [metadata] section with a non-empty "name" field.
+    → Confirm the module's __init__.py defines a class that inherits BaseModule.
+
+  "No module named 'watchdog'":
+    → Run: pip install watchdog
+
+SEE ALSO
+========
+  02_configuration.txt     Full config.json reference
+  03_creating_modules.txt  Building modules
+
+================================================================================

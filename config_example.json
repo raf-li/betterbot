@@ -1,0 +1,67 @@
+{
+    "server": {
+        "host": "your.teamtalk.server",
+        "tcp_port": 10333,
+        "udp_port": 10333,
+        "encrypted": false
+    },
+
+    "auth": {
+        "nickname": "BetterBot",
+        "username": "bot_username",
+        "password": "bot_password",
+        "client_name": "BetterBot/1.0"
+    },
+
+    "channel": {
+        "id": 1,
+        "password": ""
+    },
+
+    "acl": {
+        "_comment": "Permanent usernames for admin access. Server-level admins (uUserType=2) are automatically granted access.",
+        "admin_usernames": ["your_username_here"]
+    },
+
+    "bot": {
+        "language": "en",
+        "fallback_language": "en",
+
+        "_comment_prefix": "Command prefix(es). String or array. Both . and / are classic choices.",
+        "command_prefix": [".", "/"],
+
+        "_comment_response": "Response mode: 'auto' (mirror context), 'pm' (always PM), 'channel' (always channel).",
+        "response_mode": "auto",
+
+        "modules_dir": "modules",
+
+        "_comment_ratelimit": "Minimum delay between outgoing messages (ms). Prevents flood-kick.",
+        "rate_limit_ms": 300,
+        "max_queue_size": 50
+    },
+
+    "storage": {
+        "_comment": "Persistent SQLite database for module state. Survives restarts and hot-reloads.",
+        "db_path": "data/betterbot.db"
+    },
+
+    "circuit_breaker": {
+        "_comment": "Auto-suspend modules that fail too frequently.",
+        "max_errors": 5,
+        "window_seconds": 30,
+        "cooldown_seconds": 120
+    },
+
+    "module_store": {
+        "_comment": "Remote GitHub repository hosting your module registry.json and module folders.",
+        "registry_url": "https://raw.githubusercontent.com/YOUR_USERNAME/betterbot-modules/main/registry.json",
+        "raw_base_url":  "https://raw.githubusercontent.com/YOUR_USERNAME/betterbot-modules/main"
+    },
+
+    "modules": {
+        "_comment": "Per-module configuration. Module name (display name from module.ini) is the key.",
+        "Example Module": {
+            "greeting": "Welcome to the server!"
+        }
+    }
+}

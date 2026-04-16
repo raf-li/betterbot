@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BetterBot Web Control Panel</title>
+    <link rel="stylesheet" href="/css/style.css">
+    <style>
+        .tabs { display: flex; gap: 1rem; border-bottom: 2px solid var(--text-muted); margin-bottom: 2rem; }
+        .tab-btn { background: none; border: none; font-size: 1.2rem; padding: 0.5rem 1rem; cursor: pointer; color: var(--text-muted); font-weight: bold; }
+        .tab-btn:hover { color: var(--text-main); }
+        .tab-btn[aria-current="page"] { color: var(--accent); border-bottom: 3px solid var(--accent); padding-bottom: 0.3rem;}
+        
+        .metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1.5rem; margin-bottom: 2rem; }
+        .metric-card { background: var(--bg-surface); border: 1px solid var(--text-muted); padding: 1.5rem; border-radius: 8px; text-align: center; }
+        .metric-card h3 { margin: 0; font-size: 1rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 1px;}
+        .metric-card p { margin: 0.5rem 0 0 0; font-size: 2.5rem; font-weight: bold; color: var(--accent); }
+        
+        .action-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; }
+        .action-btn { background: #2a2a2a; border: 2px solid var(--text-muted); color: var(--text-main); font-weight: bold; border-radius: 6px; padding: 1rem; cursor: pointer;}
+        .action-btn:hover { border-color: var(--focus-ring); }
+        .action-btn.danger { border-color: var(--error); color: var(--error); }
+        .action-btn.danger:hover { background: var(--error); color: var(--bg-base); }
+    </style>
+</head>
+<body>
+    <header role="banner">
+        <h1>BetterBot Panel</h1>
+        <nav aria-label="Main Navigation">
+            <button id="nav-logout" aria-label="Sign Out" class="hidden">Logout</button>
+        </nav>
+    </header>
+
+    <main role="main" id="app-container" aria-live="polite">
+        <!-- SPA content injected here -->
+    </main>
+
+    <!-- Narator Tunanetra (Screen reader live announcer) -->
+    <div id="aria-announcer" class="sr-only" aria-live="assertive"></div>
+    <script src="/js/app.js"></script>
+</body>
+</html>

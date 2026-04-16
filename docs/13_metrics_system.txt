@@ -1,0 +1,42 @@
+================================================================================
+BETTERBOT FRAMEWORK
+13 — METRICS & TELEMETRY
+================================================================================
+
+BetterBot includes a professional telemetry system to monitor bot performance,
+usage patterns, and error rates.
+
+--------------------------------------------------------------------------------
+1. TRACKED DATA
+--------------------------------------------------------------------------------
+
+The MetricsCollector automatically tracks:
+- Command usage: call counts, average latency, error rates.
+- Module health: counts of unhandled exceptions per module.
+- System health: uptime, memory usage (via psutil), message queue size.
+
+--------------------------------------------------------------------------------
+2. RECORDING CUSTOM EVENTS
+--------------------------------------------------------------------------------
+
+Modules can record custom counters:
+
+    self.bot.metrics.record_event("my_module", "action_taken")
+
+--------------------------------------------------------------------------------
+3. THE .status COMMAND (ADMIN ONLY)
+--------------------------------------------------------------------------------
+
+Usage: .status
+Displays a beautifully formatted ASCII report containing:
+- Uptime and State
+- Resource usage (Queue, Memory)
+- Top 8 commands by volume
+- Module error log
+
+--------------------------------------------------------------------------------
+4. CIRCUIT BREAKER DATA
+--------------------------------------------------------------------------------
+
+The metrics system feeds the Circuit Breaker in the loader. If a module
+shows a high error density in the metrics, it will be auto-suspended.

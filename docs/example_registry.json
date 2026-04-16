@@ -1,0 +1,42 @@
+[
+  {
+    "folder": "tickets",
+    "name": "Ticket Support",
+    "version": "1.1.0",
+    "author": "Rafli",
+    "description": "Full-featured support ticket system with priority levels, staff assignment, and status tracking.",
+    "category": "admin-tools",
+    "min_core_version": "1.0.0",
+    "files": [
+      "__init__.py",
+      "module.ini"
+    ]
+  },
+  {
+    "folder": "music_player",
+    "name": "Music Player",
+    "version": "1.0.0",
+    "author": "Rafli",
+    "description": "Stream audio and music into TeamTalk channels with queue management and playback controls.",
+    "category": "entertainment",
+    "min_core_version": "1.0.0",
+    "files": [
+      "__init__.py",
+      "module.ini",
+      "player.py"
+    ]
+  },
+  {
+    "folder": "welcome",
+    "name": "Welcome Module",
+    "version": "1.0.0",
+    "author": "Rafli",
+    "description": "Greets new users when they join a channel with a configurable welcome message.",
+    "category": "community",
+    "min_core_version": "1.0.0",
+    "files": [
+      "__init__.py",
+      "module.ini"
+    ]
+  }
+]

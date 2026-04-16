@@ -1,0 +1,250 @@
+================================================================================
+BETTERBOT FRAMEWORK
+05 — STORAGE SYSTEM
+================================================================================
+
+The Storage sub-system provides a persistent, namespaced, thread-safe
+key-value store backed by SQLite. Unlike shared_data (which is in-memory only),
+values written to Storage survive bot restarts and hot-reloads.
+
+--------------------------------------------------------------------------------
+
+1. OVERVIEW
+============
+
+  Every module receives automatic access to the Storage system via BaseModule
+  shortcut methods. The namespace is always the module's display name, ensuring
+  that two modules can use the same key name without conflict.
+
+  Storage is backed by SQLite and stores all values as JSON, meaning any
+  JSON-serialisable Python type can be persisted: str, int, float, bool,
+  list, dict, and None.
+
+  Database location: data/betterbot.db (configurable via config.json).
+
+  KEY CONCEPTS:
+    Namespace  : A logical grouping of keys, automatically set to the module's
+                 display name. You do not manage namespaces manually.
+    Key        : A string identifier for a stored value.
+    Value      : Any JSON-serialisable Python object.
+
+
+2. BASEMODULE SHORTCUTS
+========================
+
+  The following methods are available on every BaseModule subclass:
+
+  self.store(key, value)
+  -----------------------
+    Persist a value to SQLite under this module's namespace.
+
+    Parameters:
+      key   (str) : Storage key. Any string.
+      value (Any) : JSON-serialisable value.
+
+    Returns: None
+
+    Example:
+        self.store("welcome_count", 42)
+        self.store("admins", ["alice", "bob"])
+        self.store("settings", {"volume": 80, "prefix": "!"})
+        self.store("is_active", True)
+
+  self.retrieve(key, default=None)
+  ----------------------------------
+    Read a value from SQLite. Returns default if the key does not exist.
+
+    Parameters:
+      key     (str) : Storage key.
+      default (Any) : Fallback value. Default: None.
+
+    Returns: The stored value, or default.
+
+    Example:
+        count    = self.retrieve("welcome_count", default=0)
+        admins   = self.retrieve("admins", default=[])
+        settings = self.retrieve("settings", default={})
+        active   = self.retrieve("is_active", default=False)
+
+  self.delete_stored(key)
+  ------------------------
+    Remove a single key from the module's namespace.
+
+    Parameters:
+      key (str) : Key to delete.
+
+    Returns: bool — True if the key existed and was deleted.
+
+    Example:
+        deleted = self.delete_stored("temp_data")
+        if deleted:
+            self.log.info("Temporary data cleared.")
+
+  self.clear_storage()
+  ----------------------
+    Delete ALL keys in this module's namespace. Use with caution.
+
+    Returns: int — number of deleted rows.
+
+    Example:
+        count = self.clear_storage()
+        self.log.info(f"Cleared {count} stored keys.")
+
+  self.storage  (direct access)
+  ------------------------------
+    Access the full Storage instance for advanced operations.
+
+    Example:
+        all_data = self.storage.get_all(self.name)
+        keys     = self.storage.list_keys(self.name)
+
+
+3. DIRECT API (core/storage.py)
+=================================
+
+  The Storage class is also accessible as self.bot.storage. These
+  lower-level methods accept an explicit namespace parameter.
+
+  storage.get(namespace, key, default=None)
+    Retrieve a value. Returns default if not found.
+
+  storage.set(namespace, key, value)
+    Store or update a value. Uses SQLite UPSERT (INSERT OR REPLACE).
+
+  storage.delete(namespace, key)
+    Delete a single key. Returns bool.
+
+  storage.get_all(namespace)
+    Return all key-value pairs in a namespace as a dict.
+
+  storage.list_keys(namespace)
+    Return a sorted list of all keys in a namespace.
+
+  storage.clear_namespace(namespace)
+    Delete all keys in a namespace. Returns row count.
+
+  storage.close()
+    Close the SQLite connection. Called automatically by BotEngine.stop().
+
+
+4. COMMON PATTERNS
+===================
+
+  Pattern 1: Restoring state after hot-reload
+  ---------------------------------------------
+    A module's __init__ is called every time it is loaded (including hot-reload).
+    Use retrieve() in __init__ to restore any state you saved in cleanup().
+
+        def __init__(self, bot, manifest):
+            super().__init__(bot, manifest)
+            # Restore state from last run (or hot-reload)
+            self._volume       = self.retrieve("volume", default=80)
+            self._welcome_seen = self.retrieve("welcomed_users", default=[])
+            self.log.info(f"Restored: volume={self._volume}")
+
+        def cleanup(self):
+            # Save state before unload
+            self.store("volume", self._volume)
+            self.store("welcomed_users", self._welcome_seen)
+            self.cancel_all()
+            self.unsubscribe_all()
+
+  Pattern 2: Per-user data
+  -------------------------
+    Use the user's account username as part of the key:
+
+        def _save_user_preference(self, username: str, pref: str, value) -> None:
+            key = f"pref.{username}.{pref}"
+            self.store(key, value)
+
+        def _get_user_preference(self, username: str, pref: str, default=None):
+            key = f"pref.{username}.{pref}"
+            return self.retrieve(key, default)
+
+        # Usage:
+        self._save_user_preference("rafli", "language", "en")
+        lang = self._get_user_preference("rafli", "language", "en")
+
+  Pattern 3: Counting with atomic increment
+  ------------------------------------------
+        def _increment_counter(self, key: str) -> int:
+            current = self.retrieve(key, default=0)
+            new     = current + 1
+            self.store(key, new)
+            return new
+
+        # Usage in on_command():
+        count = self._increment_counter("total_commands")
+        self.reply(textmessage, f"Command #{count} received.")
+
+  Pattern 4: Simple set (unique list)
+  ------------------------------------
+        def _add_to_set(self, set_key: str, item: str) -> bool:
+            """Add item to a stored set. Returns True if item was new."""
+            current = set(self.retrieve(set_key, default=[]))
+            if item in current:
+                return False
+            current.add(item)
+            self.store(set_key, list(current))
+            return True
+
+        # Usage:
+        is_new = self._add_to_set("registered_users", username)
+        if is_new:
+            self.reply(textmessage, "Welcome! You have been registered.")
+
+  Pattern 5: Cross-module data reading
+  --------------------------------------
+    Module B can read data stored by Module A using the direct API:
+
+        # In Module B:
+        volume = self.storage.get("Music Player", "volume", default=80)
+        self.log.info(f"Music player volume: {volume}")
+
+    NOTE: The namespace is the MODULE'S DISPLAY NAME (from module.ini, not
+    the folder name). Use the exact name as defined in [metadata] name.
+
+
+5. SHARED_DATA VS STORAGE
+===========================
+
+  Use this table to decide which to use:
+
+  ┌────────────────────────┬───────────────────┬──────────────────────┐
+  │ Property               │ shared_data       │ Storage (SQLite)     │
+  ├────────────────────────┼───────────────────┼──────────────────────┤
+  │ Persists after restart │ No                │ Yes                  │
+  │ Persists after reload  │ Yes (bot lives)   │ Yes                  │
+  │ Thread-safe            │ No (plain dict)   │ Yes (Lock)           │
+  │ Supports all types     │ Yes               │ JSON types only      │
+  │ Access speed           │ O(1) — instant    │ Slightly slower      │
+  │ Good for               │ Real-time state   │ Configuration, stats │
+  │                        │ Ephemeral data    │ User data, history   │
+  └────────────────────────┴───────────────────┴──────────────────────┘
+
+  RECOMMENDATION:
+    - Use shared_data for state that is recalculated on each run
+      (e.g., current song title, real-time user list).
+    - Use Storage for anything that must survive a restart
+      (e.g., user preferences, welcome counters, ban lists).
+
+
+6. CONFIGURATION
+=================
+
+  The database path is configured in config.json:
+
+      "storage": {
+          "db_path": "data/betterbot.db"
+      }
+
+  Default: data/betterbot.db (relative to project root).
+  The directory is created automatically if it does not exist.
+
+
+SEE ALSO
+========
+  03_creating_modules.txt  Module development patterns
+  07_eventbus_system.txt   Cross-module state sharing via events
+
+================================================================================

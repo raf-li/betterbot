@@ -1,0 +1,290 @@
+================================================================================
+BETTERBOT FRAMEWORK
+07 — EVENT BUS SYSTEM
+================================================================================
+
+The EventBus enables fully decoupled communication between modules. Module A
+can emit a named event; Module B can subscribe to it — with neither module
+importing or even knowing about the other.
+
+--------------------------------------------------------------------------------
+
+1. OVERVIEW
+============
+
+  The EventBus follows the Publisher-Subscriber (pub/sub) pattern:
+
+    Publisher : A module that calls self.emit(event_name, data).
+    Subscriber: A module that calls self.subscribe(event_name, callback).
+
+  Key properties:
+
+    - DECOUPLED:   Modules never import each other. The bus is the only
+                   shared interface.
+    - SYNCHRONOUS: All subscribers are called in the thread that called emit().
+                   If non-blocking emission is needed, wrap emit() in a Thread.
+    - ISOLATED:    An exception in one subscriber is logged and silenced.
+                   Other subscribers continue to receive the event.
+    - THREAD-SAFE: A reentrant lock (RLock) allows subscribe/emit to be called
+                   safely from any thread.
+
+  EVENT NAMING CONVENTION:
+    Use the format "<module_name>.<event_name>", where module_name matches
+    the display name — but lowercase with underscores:
+
+        music_player.track_started
+        music_player.track_stopped
+        admin_module.user_banned
+        word_filter.message_blocked
+
+  BetterBot Core also emits internal events:
+
+        core.state_changed       → data: {"old": str, "new": str}
+        core.config_reloaded     → data: the new config dict
+
+
+2. BASEMODULE SHORTCUTS
+========================
+
+  self.emit(event_name, data=None)
+  ----------------------------------
+    Publish an event to all current subscribers.
+
+    Parameters:
+      event_name (str) : Event identifier. Use "module_name.event" format.
+      data       (any) : Payload. Any Python object. Default: None.
+
+    Returns: int — number of subscribers notified.
+
+    Example:
+        self.emit("music_player.track_started", {
+            "title":    "Hey Jude",
+            "artist":   "The Beatles",
+            "duration": 431,
+        })
+        self.emit("word_filter.message_flagged", None)
+
+  self.subscribe(event_name, callback)
+  -------------------------------------
+    Register a callback to be called whenever event_name is emitted.
+    Subscribing the same callback twice is idempotent.
+
+    Parameters:
+      event_name (str)      : Event to listen for.
+      callback   (callable) : Function accepting exactly one argument (data).
+
+    Returns: None
+
+    Example:
+        self.subscribe("music_player.track_started", self._on_track_started)
+        self.subscribe("core.state_changed",         self._on_state_change)
+
+  self.unsubscribe(event_name, callback)
+  ---------------------------------------
+    Remove a specific subscription.
+
+    Parameters:
+      event_name (str)      : Event name.
+      callback   (callable) : The specific callback to remove.
+
+    Returns: bool — True if found and removed, False otherwise.
+
+    Example:
+        self.unsubscribe("music_player.track_started", self._on_track_started)
+
+  self.unsubscribe_all()
+  -----------------------
+    Remove ALL subscriptions registered by this module instance.
+    Always call this in cleanup().
+
+    Returns: int — number removed.
+
+    Example:
+        def cleanup(self):
+            self.cancel_all()
+            self.unsubscribe_all()   # ← Always include this
+
+  self.events  (direct access)
+  -----------------------------
+    Access the EventBus instance directly for advanced operations.
+
+
+3. COMMON PATTERNS
+===================
+
+  Pattern 1: Display module reacting to music module
+  ---------------------------------------------------
+
+    Music player module emits events:
+
+        # In music_player/__init__.py
+
+        def _cmd_play(self, textmessage, args):
+            title = args[0] if args else "Unknown"
+            self._current_track = title
+            self.emit("music_player.track_started", {
+                "title":    title,
+                "started_by": str(textmessage.szFromUsername),
+            })
+            self.reply(textmessage, f"▶️  Playing: {title}")
+
+        def _cmd_stop(self, textmessage):
+            self.emit("music_player.track_stopped", {})
+            self.reply(textmessage, "⏹  Stopped.")
+
+    Display module subscribes and announces:
+
+        # In now_playing/__init__.py
+
+        def on_cmd_myself_logged_in(self, user_id, account) -> None:
+            self.subscribe("music_player.track_started", self._on_started)
+            self.subscribe("music_player.track_stopped",  self._on_stopped)
+
+        def _on_started(self, data: dict) -> None:
+            ch_id = self.bot.getMyChannelID()
+            msg   = f"🎵  Now playing: {data['title']} (requested by {data['started_by']})"
+            self.bot.send_channel_msg(ch_id, msg)
+
+        def _on_stopped(self, data) -> None:
+            ch_id = self.bot.getMyChannelID()
+            self.bot.send_channel_msg(ch_id, "⏹  Music stopped.")
+
+        def cleanup(self) -> None:
+            self.cancel_all()
+            self.unsubscribe_all()
+
+  Pattern 2: Reacting to core state changes
+  -------------------------------------------
+        def on_cmd_myself_logged_in(self, user_id, account) -> None:
+            self.subscribe("core.state_changed", self._on_state_change)
+
+        def _on_state_change(self, data: dict) -> None:
+            new_state = data.get("new", "")
+            if new_state == "reconnecting":
+                self.log.warning("Bot lost connection — backing off…")
+            elif new_state == "in_channel":
+                self.log.info("Bot is back in channel — resuming tasks.")
+                self.schedule("resume_task", self._resume, interval=60)
+
+  Pattern 3: Cross-module configuration sharing
+  -----------------------------------------------
+        # Admin module emits after config reload
+        def on_cmd_myself_logged_in(self, user_id, account) -> None:
+            self.subscribe("core.config_reloaded", self._on_config_reload)
+
+        def _on_config_reload(self, new_config: dict) -> None:
+            # Re-read any settings this module cares about
+            bot_cfg     = new_config.get("bot", {})
+            self._debug = bot_cfg.get("debug_mode", False)
+            self.log.info(f"Config reloaded. debug_mode={self._debug}")
+
+  Pattern 4: Chained events (event pipeline)
+  --------------------------------------------
+        # Module A: detects a flagged message
+        self.emit("moderation.message_flagged", {
+            "user_id":  user_id,
+            "username": username,
+            "message":  message_text,
+        })
+
+        # Module B: logs flagged messages to storage
+        def _on_flagged(self, data: dict) -> None:
+            key   = f"flagged.{data['username']}"
+            count = self.retrieve(key, default=0) + 1
+            self.store(key, count)
+            self.log.info(f"User {data['username']} flagged (count={count}).")
+
+        # Module C: auto-mute after 3 flags
+        def _on_flagged(self, data: dict) -> None:
+            count_in_storage = self.storage.get("Logger Module", f"flagged.{data['username']}", 0)
+            if count_in_storage >= 3:
+                self.bot.doKickUser(data["user_id"], 0)
+                self.emit("moderation.user_kicked", data)
+
+  Pattern 5: Broadcast without coupling
+  ----------------------------------------
+    Multiple modules can subscribe to the same event independently.
+    None of them need to coordinate:
+
+        # Module 1: welcome banner
+        self.subscribe("team_members.user_verified", self._show_banner)
+
+        # Module 2: statistics counter
+        self.subscribe("team_members.user_verified", self._increment_verified_count)
+
+        # Module 3: send private welcome PM
+        self.subscribe("team_members.user_verified", self._send_welcome_pm)
+
+    All three callbacks fire when the event is emitted, in registration order.
+
+
+4. DIRECT API (core/eventbus.py)
+==================================
+
+  eventbus.subscribe(event_name, callback)
+    Subscribe a callback to an event.
+
+  eventbus.unsubscribe(event_name, callback)
+    Remove a specific subscription. Returns bool.
+
+  eventbus.unsubscribe_all(owner)
+    Remove all subscriptions whose callbacks are bound methods of owner.
+    Used internally by BaseModule.unsubscribe_all(self).
+
+  eventbus.emit(event_name, data=None)
+    Fire an event. Returns number of subscribers notified.
+
+  eventbus.list_events()
+    Return sorted list of events that have at least one subscriber.
+
+  eventbus.subscriber_count(event_name)
+    Return subscriber count for a specific event.
+
+
+5. THREADNG CONSIDERATIONS
+============================
+
+  emit() is SYNCHRONOUS.
+
+  When you call self.emit("event", data), ALL subscriber callbacks are
+  called in the SAME THREAD before emit() returns. This is important:
+
+  ✅ Safe scenario:
+     emit() called from an event hook (on_user_join, etc.) — still on the
+     main thread. Subscribers execute, then control returns to the caller.
+
+  ⚠️  Potential delay:
+     If a subscriber has a slow operation (file I/O, HTTP request), it will
+     slow down the emitting thread. Move heavy work to a Thread:
+
+         def _on_track_started(self, data: dict) -> None:
+             threading.Thread(
+                 target=self._upload_to_api,
+                 args=(data,),
+                 daemon=True,
+             ).start()
+
+  ✅ Thread-safe:
+     subscribe(), unsubscribe(), and emit() can all be safely called from
+     any thread simultaneously, due to the internal RLock.
+
+
+6. CLEANUP REQUIREMENT
+=======================
+
+  Failing to unsubscribe during cleanup() leaves dangling callbacks.
+  After hot-reload, the OLD module instance still has its callbacks registered.
+  This means:
+    - The OLD instance's methods continue to be called after it is "unloaded".
+    - The NEW instance registers additional callbacks.
+    - You end up with duplicate (or stale) event handlers.
+
+  ALWAYS call self.unsubscribe_all() in cleanup().
+
+
+SEE ALSO
+========
+  03_creating_modules.txt  Module development and cleanup
+  06_scheduler_system.txt  Scheduled tasks (alternative to polling)
+
+================================================================================

@@ -1,0 +1,176 @@
+================================================================================
+BETTERBOT FRAMEWORK
+09 — HOT-RELOAD SYSTEM
+================================================================================
+
+BetterBot's hot-reload system allows modules to be added, updated, and
+removed while the bot is running — without disconnecting from the server
+or losing any persistent state.
+
+--------------------------------------------------------------------------------
+
+1. OVERVIEW
+============
+
+  Hot-reload is powered by the Watchdog library, which monitors the modules/
+  directory for filesystem changes. When a change is detected, the affected
+  module is unloaded (cleanup() is called) and immediately re-imported from
+  the updated source file.
+
+  The bot connection, Storage database, Scheduler, and EventBus are all
+  preserved across a module hot-reload. Only the module itself is replaced.
+
+  WHAT TRIGGERS A HOT-RELOAD:
+    - A .py file inside a module folder is modified and saved.
+    - A .ini file inside a module folder is modified and saved.
+    - A new folder appears inside modules/ containing a module.ini.
+    - A module folder is deleted.
+
+
+2. HOTRELOAD PROCESS (STEP BY STEP)
+=====================================
+
+  Step 1: Watchdog detects a change in modules/<module_name>/*.py or *.ini
+
+  Step 2: A 1-second debounce timer starts.
+          If another change occurs within 1 second, the timer resets.
+          This prevents multiple reloads from editor "save bursts" (e.g.,
+          formatters that write the file in multiple passes).
+
+  Step 3: After the debounce period, ModuleLoader.reload_module(name) is called.
+
+  Step 4: The old module instance's cleanup() is called.
+          - cancel_all() and unsubscribe_all() are called (if implemented).
+          - Resources are released.
+
+  Step 5: The old Python module is evicted from sys.modules.
+          All submodules (e.g., modules.music_player.utils) are also evicted.
+
+  Step 6: importlib.import_module() re-imports the module from disk.
+
+  Step 7: The ModuleLoader scans the new module for a BaseModule subclass.
+
+  Step 8: The new class is instantiated with (bot, manifest).
+          Your __init__ runs, including any self.retrieve() calls that
+          restore state saved in cleanup().
+
+  Step 9: The new instance is registered in the module registry.
+          The command map is updated with the new instance's triggers.
+
+  Total downtime per module: typically < 100ms.
+
+
+3. NEW MODULE DETECTION
+========================
+
+  If a new folder appears in modules/ with a valid module.ini:
+    - Watchdog fires an on_created event for the directory.
+    - A 2-second delay is applied (to ensure all files are written).
+    - ModuleLoader.load_module(name) is called.
+    - The new module is active without restarting the bot.
+
+  This allows deploying a new module by simply copying its folder to modules/.
+
+
+4. MODULE REMOVAL
+==================
+
+  If a module folder is deleted:
+    - Watchdog fires an on_deleted event.
+    - If the module was loaded, cleanup() is called immediately.
+    - The module is deregistered from the command map.
+    - Its command triggers are freed for other modules to use.
+
+
+5. THE DEBOUNCE MECHANISM
+===========================
+
+  Most code editors do not write a file in a single atomic operation.
+  A save event may fire multiple times as the editor:
+    1. Truncates the existing file.
+    2. Writes new content.
+    3. Optionally runs a formatter (e.g., Black, autopep8).
+
+  Without debouncing, three saves could trigger three reloads in quick
+  succession. BetterBot applies a 1-second debounce timer:
+
+    - A change is detected → timer starts (1 second).
+    - Another change on the same module → timer resets.
+    - No changes for 1 second → reload fires.
+
+
+6. STATE PRESERVATION ACROSS RELOAD
+=====================================
+
+  Because the BotEngine, Storage, Scheduler, and EventBus are NOT destroyed
+  during a module reload, state can be preserved if designed correctly.
+
+  ┌─────────────────────────────────────────────────────────────────────────┐
+  │ Sub-system           │ Survives hot-reload? │ Action required?           │
+  ├─────────────────────────────────────────────────────────────────────────┤
+  │ Storage (SQLite)     │ YES                 │ None (persists on disk)    │
+  │ shared_data dict     │ YES                 │ None (engine-level dict)   │
+  │ Scheduled tasks      │ NO (cleared by      │ Re-register in __init__    │
+  │                      │ cancel_all())       │ or on_cmd_myself_logged_in │
+  │ EventBus subscriptions│ NO (cleared by     │ Re-subscribe in __init__   │
+  │                      │ unsubscribe_all())  │ or on_cmd_myself_logged_in │
+  │ In-module Python vars│ NO (instance lost)  │ Save in cleanup(), restore │
+  │                      │                     │ in __init__ via retrieve() │
+  └─────────────────────────────────────────────────────────────────────────┘
+
+  BEST PRACTICE: Save all important state in cleanup() using self.store(),
+  and restore it in __init__ using self.retrieve(). This makes your module
+  resilient to both hot-reload and full bot restarts.
+
+
+7. FORCING A RELOAD MANUALLY
+==============================
+
+  Admin users can force a reload via the built-in .reload command:
+
+      .reload example_module        Reload a specific module by folder name
+      .reload all                   Reload all modules + scan for new ones
+      /reload example_module        Same, with / prefix
+
+  The .reload command does NOT wait for the debounce timer. It reloads
+  immediately upon command receipt.
+
+  The folder name (snake_case) is used, not the display name from module.ini.
+
+
+8. COMMON HOT-RELOAD ISSUES
+=============================
+
+  Issue: Module reloads but old behaviour persists.
+    Cause:  Cached Python bytecode (.pyc files) may be loaded instead of
+            the new source.
+    Fix:    Delete the __pycache__ folder inside the module directory:
+                del modules\example_module\__pycache__
+
+  Issue: "Ghost" callbacks — events handled twice after reload.
+    Cause:  cleanup() was not called, OR unsubscribe_all() was not included.
+    Fix:    Ensure cleanup() calls self.cancel_all() and self.unsubscribe_all().
+
+  Issue: State lost after reload.
+    Cause:  State was held in instance variables only, not persisted.
+    Fix:    Save state with self.store() in cleanup().
+            Restore with self.retrieve() in __init__.
+
+  Issue: Module not detected after adding new files.
+    Cause:  The folder may not contain module.ini, or module.ini has a
+            syntax error.
+    Fix:    Verify module.ini exists and has a valid [metadata] name field.
+            Check the bot log for exact error messages.
+
+  Issue: Module won't reload after editing.
+    Cause:  A syntax error in the updated __init__.py prevents import.
+    Fix:    Check the bot log for "ImportError" or "SyntaxError" messages.
+            Fix the syntax error, save → another hot-reload will be triggered.
+
+
+SEE ALSO
+========
+  03_creating_modules.txt  Cleanup contract
+  10_builtin_commands.txt  .reload command reference
+
+================================================================================
