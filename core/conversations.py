@@ -237,7 +237,6 @@ class ConversationManager:
         prefixes = self._bot._prefixes if hasattr(self._bot, '_prefixes') else [".", "/"]
         if any(low_text == f"{p}cancel" for p in prefixes) or low_text in ("exit", "quit", "batal"):
             self.cancel(user_id)
-            self._bot.send_pm(user_id, "❌ Percakapan dibatalkan.")
             return True
 
         # 3. PROSES JAWABAN
@@ -293,7 +292,6 @@ class ConversationManager:
                     conv.on_cancel(user_id)
                 except Exception as e:
                     log.exception(f"Error in conversation on_cancel hook: {e}")
-
         log.debug(f"Conversation cancelled for user_id={user_id}.")
         return True
 

@@ -36,7 +36,7 @@ class Module(BaseModule):
         ]
 
     def on_command(self, ctx: Context) -> None:
-        if ctx.trigger in (".webregister", "/webregister"):
+        if ctx.command == "webregister":
             self._cmd_webregister(ctx)
 
     def _cmd_webregister(self, ctx: Context) -> None:

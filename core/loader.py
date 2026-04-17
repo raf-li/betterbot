@@ -192,7 +192,14 @@ def _parse_module_ini(ini_path: Path) -> Dict[str, Any]:
         raise ValueError(f"'name' field is empty in: {ini_path}")
 
     raw_commands = parser.get("commands", "triggers", fallback="")
-    commands = [c.strip() for c in raw_commands.split(",") if c.strip()]
+    # Strip any accidental prefix characters so the bare command name is stored.
+    # The actual prefix-expanded triggers are generated at runtime by
+    # get_command_map() using the bot's configured command_prefix list.
+    commands = [
+        c.strip().lstrip("./\\!$#@%^&*~`")
+        for c in raw_commands.split(",")
+        if c.strip()
+    ]
 
     raw_deps = parser.get("dependencies", "pip_packages", fallback="")
     dependencies = [d.strip() for d in raw_deps.split(",") if d.strip()]
@@ -669,20 +676,33 @@ class ModuleLoader:
         """
         Build a ``{trigger: module_instance}`` map for command routing.
 
+        For each bare command name registered in a module's manifest
+        (e.g. ``"webregister"``), this method generates one trigger per
+        configured prefix (e.g. ``.webregister``, ``/webregister``).
+
+        This means module developers only write the bare command name in
+        ``module.ini`` — they never need to hardcode prefixes.
+
         First-registered trigger wins on conflict.
         """
+        prefixes: List[str] = getattr(self._bot, "_prefixes", ["."])
         cmd_map: Dict[str, BaseModule] = {}
         with self._lock:
             for module_name, instance in self._registry.items():
-                for cmd in instance.commands:
-                    if cmd in cmd_map:
-                        log.warning(
-                            f"Command conflict '{cmd}': "
-                            f"'{instance.name}' vs '{cmd_map[cmd].name}'. "
-                            f"'{cmd_map[cmd].name}' takes precedence."
-                        )
-                    else:
-                        cmd_map[cmd] = instance
+                for bare_cmd in instance.commands:
+                    # bare_cmd should already be prefix-free (ensured by
+                    # _parse_module_ini), but strip just in case.
+                    bare_cmd = bare_cmd.lstrip("./\\!$#@%^&*~`")
+                    for prefix in prefixes:
+                        trigger = f"{prefix}{bare_cmd}"
+                        if trigger in cmd_map:
+                            log.warning(
+                                f"Command conflict '{trigger}': "
+                                f"'{instance.name}' vs '{cmd_map[trigger].name}'. "
+                                f"'{cmd_map[trigger].name}' takes precedence."
+                            )
+                        else:
+                            cmd_map[trigger] = instance
         return cmd_map
 
     # ─── Watchdog ────────────────────────────────────────────────────────────
